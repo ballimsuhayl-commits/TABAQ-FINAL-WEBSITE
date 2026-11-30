@@ -227,6 +227,31 @@
       "source": "/layering-kits",
       "destination": "/fragrance-layering-kits",
       "permanent": true
+    },
+    {
+      "source": "/how-to-layer-fragrance",
+      "destination": "/perfume-layering",
+      "permanent": true
+    },
+    {
+      "source": "/how-to-layer-fragrance.html",
+      "destination": "/perfume-layering",
+      "permanent": true
+    },
+    {
+      "source": "/products/soft-bloom",
+      "destination": "/soft-bloom",
+      "permanent": true
+    },
+    {
+      "source": "/privacy-policy",
+      "destination": "/privacy",
+      "permanent": true
+    },
+    {
+      "source": "/layering-glossary",
+      "destination": "/fragrance-notes",
+      "permanent": true
     }
   ]
 }

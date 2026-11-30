@@ -126,7 +126,7 @@ function adviceDirection(p){
 const BUY_NOW=/^(?:(?:okay|ok|yes|please|great|alright)\s+)*(?:add (?:it|this|that|the kit) to (?:my )?cart|buy (?:it|this|that|now|the kit)|check ?out|i ll take|ill take|i will take|ready to (?:buy|order)|i m ready to (?:buy|order)|place (?:an|my) order|how (?:do|can) i (?:buy|order|purchase)|i want (?:one|to buy|to order)|i ll (?:buy|order)|take this|add this|can i buy now)\b/;
 function purchaseHesitation(q){
  q=cleanQuery(q);
- return /\b(?:before (?:i|we) (?:buy|order|purchase|commit)|blind buy|blind buying|what if i (?:don t|dont|do not) like|how (?:will|would|can|do) i know|not sure (?:if|whether)|without (?:smelling|trying)|can i (?:smell|sample|test|try) (?:it|this|the kit|first)|will i (?:like|regret)|should i (?:buy|order)|convince me|sell me on it)\b/.test(q);
+ return /\b(?:before (?:i|we) (?:buy|order|purchase|commit)|blind buy|blind buying|what if i (?:don t|dont|do not) like|what if i (?:buy|order|purchase).{0,50}(?:hate|dislike|regret|don t like|dont like)|not ready to (?:buy|order|purchase)|how (?:will|would|can|do) i know|not sure (?:if|whether)|without (?:smelling|trying)|can i (?:smell|sample|test|try) (?:it|this|the kit|first)|will i (?:like|regret)|should i (?:buy|order)|convince me|sell me on it)\b/.test(q);
 }
 function purchaseIntent(q){q=cleanQuery(q);return !NO_SALE.test(q)&&!purchaseHesitation(q)&&!/\b(?:not ready|don t|dont|do not|cannot|can t|cant|if|whether|but|unless|regret)\b/.test(q)&&BUY_NOW.test(q);}
 
@@ -296,6 +296,7 @@ function masterPreflight(question,history=[],page="",rawCommerce){
  }
  /* REV239.32 — a question about buying is not a purchase instruction. */
  if(purchaseHesitation(q)){
+ if(/\b(not ready to|not yet ready to)\b/.test(q))return ans("No rush. A fragrance should be a little pleasure, not another deadline. I’m here if you want to explore.");
  const named=product?product.name:"the kit",character=product?product.profile:"your preferred scent direction";
  if(/\b(sample|tester|try before|smell before)\b/.test(q))return ans("I wish screens came with a sniff button! I can’t confirm a sample option, but our team can check. We can also narrow down whether "+named+" fits your taste before you decide.","support");
  return {reply:"Fair question! Sadly, my screen doesn't have a sniff button. "+(product?named+" leans towards "+character+". ":"")+"Tell me a perfume or scent you already love, and I’ll help you judge the fit before you spend a cent.",stage:"hesitation",locked:true};

@@ -135,26 +135,103 @@ const TECH=/\b(alcohol|alcoholfree|allergy|allergic|pregnan\w*|eczema|rash|irrit
 const INFO=/\b(what is|what are|define|meaning|explain|history|invent|chemical|chemistry|distillation|how is|how are|difference between|why does|who was|who invented)\b/;
 const DISCOVERY=/\b(want|wants|looking|love|loves|like|likes|prefer|prefers|enjoy|enjoys|need|needs|recommend|choose|suggest|wear|wears|gift|try|something|which kit|which one|not sure|unsure|undecided|what suits|can t decide|cant decide)\b/;
 function cleanQuery(s){return normalize(s).replace(/\b(alchohol|alchol|alocohol|alcohl)\b/g,"alcohol").replace(/\b(aboy|abot|abou|abt)\b/g,"about");}
+/* REV239.34 — attentive intent, recency and evidence.
+   A page visit or earlier assistant recommendation is not a customer preference. */
+const TASTE_TAGS={
+ "clean-skin":["fresh","clean","subtle","understated","musk","musky","quiet","pear","light","airy","linen","mineral","skin scent","soapy","aquatic"],
+ "soft-bloom":["floral","flower","flowers","petals","powder","powdery","soft","delicate","rose","jasmine","iris","peony","white floral"],
+ "amber-haze":["warm","rich","woody","woods","spicy","spice","resin","amber","deep","bold","intense","strong","heavy","incense","resinous"],
+ "juice-drift":["fruity","fruit","citrus","guava","bright","playful","sunny","juicy","sweet","energetic","tropical","grapefruit","mandarin"]
+};
+const TASTE_TERMS=[...new Set([...Object.values(TASTE_TAGS).flat(),"vanilla","gourmand","caramel","oud","patchouli","vetiver","sandalwood","coffee","chocolate","smoky","leather","green","herbal","bergamot","neroli"])];
+const SPECIFIC_NOTES=["vanilla","gourmand","caramel","oud","patchouli","vetiver","sandalwood","coffee","chocolate","smoky","leather","green","herbal","bergamot","neroli","rose","jasmine","iris","peony","grapefruit","mandarin"];
+const TASTE_STATEMENT=/\b(like|love|enjoy|prefer|favourite|favorite|hate|dislike|avoid|want|looking for|rather have|lean towards|drawn to|usually wear|not a fan|not too|nothing too|something|instead|not keen|don t like|dont like|do not like|cannot stand)\b/;
+function tasteEvidence(question,history=[]){
+ const q=cleanQuery(question),events=new Map();
+ const latest=history.filter(x=>x&&x.role==="assistant").at(-1)?.content||"";
+ const askedTaste=/\b(prefer|enjoy|like|scent character|fragrance character|scent direction|which mood|what scent|what fragrance|what do you love)\b/i.test(latest);
+ const turns=history.filter(x=>x&&x.role==="user").slice(-12).map(x=>cleanQuery(x.content)).concat(q);
+ for(let i=0;i<turns.length;i++){
+  const t=turns[i],now=i===turns.length-1;
+  if(NO_SALE.test(t)||INFO.test(t)||TECH.test(t)||(!TASTE_STATEMENT.test(t)&&!(now&&askedTaste&&t.split(" ").length<=8)&&!(t.split(" ").length<=5&&TASTE_TERMS.some(w=>has(t,w)))))continue;
+  if(/\b(changed my mind|different taste|for someone else|for my friend|for my mother|for my wife|for my husband|for my sister|for my daughter|for my son)\b/.test(t))events.clear();
+  const clauses=t.split(/\b(?:but|however|although|except)\b|\band\s+(?=(?:i\s+)?(?:hate|dislike|avoid|not|don t like|dont like|do not like|no|like|love|prefer|enjoy|want)\b)/);
+  for(const c of clauses){
+   const sides=c.split(/\b(?:instead of|rather than)\b/);
+   for(let k=0;k<sides.length;k++){
+    const part=sides[k],neg=k>0||/\b(hate|dislike|avoid|not|no|nothing too|don t|dont|do not|cannot stand|too)\b/.test(part);
+    for(const w of TASTE_TERMS)if(has(part,w))events.set(w,{negative:neg,now});
+   }
+  }
+ }
+ return events;
+}
+function retailPermission(question,history=[],page=""){
+ const q=cleanQuery(question),last=history.filter(x=>x.role==="assistant").at(-1)?.content||"";
+ const named=Object.keys(PRODUCT).filter(id=>has(q,PRODUCT[id].name));
+ if(NO_SALE.test(q)||INFO.test(q)&&!named.length&&!/\b(your|tabaq|kit)\b/.test(q))return false;
+ if(PRODUCT_PERMISSION.test(q)||purchaseIntent(q)||named.length)return true;
+ if(/\b(kit|kits|tabaq|your (?:perfume|fragrance|collection|products))\b/.test(q)&&/\b(recommend|suggest|choose|which|best|show|try|suit|match|want|looking|tell me|compare|smell)\b/.test(q))return true;
+ if(/^(yes|sure|please|yes please|show me|go ahead|sounds good)$/.test(q)&&/\b(?:would you like|shall i|can i|want me to).{0,60}\b(?:kit|tabaq|collection)\b/i.test(last))return true;
+ const lastUser=history.filter(x=>x.role==="user").at(-1)?.content||"";
+ const prior=cleanQuery(lastUser);
+ if(PRODUCT_PERMISSION.test(prior)&&/\b(prefer|enjoy|like|love|scent|fragrance|mood|daytime|evening|which|what)\b/i.test(last)&&!INFO.test(q)&&!TECH.test(q))return true;
+ if(productContext(page)&&/\b(this kit|this one|this fragrance|this perfume|what does it smell like|tell me more about it)\b/.test(q))return true;
+ return false;
+}
 function salesProfile(question,history=[],page=""){
  const q=cleanQuery(question),turns=history.filter(x=>x&&x.role==="user").slice(-7).map(x=>cleanQuery(x.content)).concat(q);
- const p={likes:[],dislikes:[],occasion:"",gift:false,budget:false,stage:"discover",selected:productContext(page),match:"",score:0};
- const tags=[...new Set(Object.values(SALES_TAGS).flat())];
- for(const t of turns){
-   let rest=t;const negatives=[];
-   rest=rest.replace(/\b(?:hate|dislike|avoid|not a fan of|not keen on|don t like|dont like|do not like|not too|not|too|no)\s+(?:(?:very|really|overly|much)\s+)?(floral|flowers|sweet|fruity|woody|woods|spicy|spice|warm|rich|strong|intense|powdery|powder|musky|musk|citrus|fresh|heavy|bold)\b/g,(_,w)=>{negatives.push(w);return " ";});
-   for(const w of negatives){p.likes=p.likes.filter(x=>x!==w);if(!p.dislikes.includes(w))p.dislikes.push(w);}
-   if(!INFO.test(t)&&!TECH.test(t))for(const w of tags)if(has(rest,w)&&!negatives.includes(w)){p.dislikes=p.dislikes.filter(x=>x!==w);if(!p.likes.includes(w))p.likes.push(w);}
-   for(const o of Object.keys(OCCASION))if(has(t,o))p.occasion=o;
-   if(/\b(gift|present|for my wife|for my husband|for my friend)\b/.test(t))p.gift=true;
-   if(PRICE_OBJECTION.test(t))p.budget=true;
+ const p={likes:[],dislikes:[],occasion:"",gift:false,budget:false,stage:"discover",selected:"",match:"",score:0,ranked:[],retailAllowed:retailPermission(question,history,page)};
+ const evidence=tasteEvidence(question,history);
+ for(const [w,v]of evidence)(v.negative?p.dislikes:p.likes).push(w);
+ for(const t of turns){for(const o of Object.keys(OCCASION))if(has(t,o))p.occasion=o;if(/\b(gift|present|for my wife|for my husband|for my friend)\b/.test(t))p.gift=true;if(PRICE_OBJECTION.test(t))p.budget=true;}
+ const named=Object.keys(PRODUCT).filter(k=>has(q,PRODUCT[k].name));
+ const ref=/\b(this|that|it|the kit|the one|previous|your suggestion)\b/.test(q);
+ if(named.length===1)p.selected=named[0];
+ else if(ref||purchaseIntent(q)){
+  p.selected=productContext(page);
+  if(!p.selected){const last=history.filter(x=>x.role==="assistant").at(-1)?.content||"";const ids=Object.keys(PRODUCT).filter(k=>has(normalize(last),PRODUCT[k].name));if(ids.length===1)p.selected=ids[0];}
  }
- const named=Object.keys(PRODUCT).filter(k=>has(q,PRODUCT[k].name));if(named.length===1)p.selected=named[0];
- if(!p.selected)for(const x of history.filter(x=>x&&x.role==="assistant").slice(-5).reverse()){const ids=Object.keys(PRODUCT).filter(k=>has(normalize(x.content),PRODUCT[k].name));if(ids.length===1){p.selected=ids[0];break;}}
- const scores=Object.keys(PRODUCT).map(id=>({id,n:p.likes.reduce((n,w)=>n+(SALES_TAGS[id].includes(w)?(has(q,w)?3:1):0),0)-p.dislikes.reduce((n,w)=>n+(SALES_TAGS[id].includes(w)?7:0),0)})).sort((a,b)=>b.n-a.n);
- if(scores[0].n>0){p.match=scores[0].id;p.score=scores[0].n;}
- if(NO_SALE.test(q))p.stage="browse";else if(TECH.test(q))p.stage="technical";else if(purchaseIntent(q))p.stage="purchase";else if(PRICE_OBJECTION.test(q))p.stage="objection";else if(/\b(compare|versus|vs|difference)\b/.test(q))p.stage="compare";else if(INFO.test(q)&&!brandMention(q))p.stage="educate";else if(p.selected)p.stage="evaluate";else if(p.match)p.stage="recommend";
+ // Current positive evidence dominates historical evidence regardless of its count.
+ p.ranked=Object.keys(PRODUCT).map(id=>({id,current:p.likes.filter(w=>TASTE_TAGS[id].includes(w)&&evidence.get(w)?.now).length,prior:p.likes.filter(w=>TASTE_TAGS[id].includes(w)&&!evidence.get(w)?.now).length,conflicts:p.dislikes.filter(w=>TASTE_TAGS[id].includes(w))})).filter(x=>!x.conflicts.length).map(x=>({...x,n:x.current*(TASTE_TERMS.length+1)+x.prior})).sort((a,b)=>b.n-a.n);
+ if(p.ranked[0]?.n>0){p.score=p.ranked[0].n;if(p.ranked.length===1||p.ranked[0].n>p.ranked[1].n)p.match=p.ranked[0].id;}
+ if(NO_SALE.test(q))p.stage="browse";else if(TECH.test(q))p.stage="technical";else if(purchaseIntent(q))p.stage="purchase";else if(PRICE_OBJECTION.test(q))p.stage="objection";else if(/\b(compare|versus|vs|difference)\b/.test(q))p.stage="compare";else if(INFO.test(q)&&!brandMention(q))p.stage="educate";else if(p.selected)p.stage="evaluate";else if(p.match&&p.retailAllowed)p.stage="recommend";
  return p;
 }
+function attentiveRetailTurn(question,history,page,profile){
+ const q=cleanQuery(question),p=profile,allowed=p.retailAllowed&&!p.adviceOnly;
+ if(INFO.test(q)||TECH.test(q)||purchaseIntent(q)||purchaseHesitation(q)||PRICE_OBJECTION.test(q)||/\b(price|cost|delivery|shipping|layer|layering|contents|stock|availability|compare|versus|difference)\b/.test(q))return null;
+ const named=p.named||Object.keys(PRODUCT).filter(k=>has(q,PRODUCT[k].name));
+ const asks=/\b(recommend|suggest|choose|which|best|what suits|help me find|what should i wear|looking for|what would suit|what perfume|what fragrance)\b/.test(q);
+ const evidence=tasteEvidence(question,history);
+ const current=[...evidence].filter(([,v])=>v.now&&!v.negative).map(([w])=>w);
+ const disliked=[...evidence].filter(([,v])=>v.now&&v.negative).map(([w])=>w);
+ const wantsTaste=current.length||disliked.length;
+ const explicitKit=allowed&&(asks||wantsTaste||/\b(kit|kits|collection)\b/.test(q)||/^(yes|sure|please|yes please|show me|go ahead)$/.test(q));
+ const out=(reply,extra={})=>({reply,stage:"discovery",locked:true,...extra});
+ const specific=current.filter(w=>SPECIFIC_NOTES.includes(w));
+ const join=words=>words.length<2?words[0]||"":words.slice(0,-1).join(", ")+" and "+words.at(-1);
+ if(explicitKit&&named.length===0){
+  if(/\b(all (?:the )?kits|show (?:me )?(?:the |your )?collection|show me (?:your |the |tabaq )?kits)\b/.test(q)&&!wantsTaste&&!p.likes.length)return out("Clean Skin is fresh and clean, Soft Bloom soft and floral, Amber Haze warm and woody, and Juice Drift bright and fruity. Which direction appeals to you?");
+  const top=p.ranked?.filter(x=>x.n>0)||[];
+  if(specific.length&&!top.length)return out("You’re drawn to "+join(specific)+". I don’t have those exact notes confirmed in a TABAQ kit. Would you prefer a similar scent direction, or those specific notes?");
+  if(!top.length)return out("What kind of fragrance do you enjoy — clean and airy, soft florals, warm woods or bright fruits?");
+  if(top.length>1&&top[0].n===top[1].n){const ids=top.filter(x=>x.n===top[0].n).slice(0,2).map(x=>x.id);return out(PRODUCT[ids[0]].name+" is "+PRODUCT[ids[0]].mood+"; "+PRODUCT[ids[1]].name+" is "+PRODUCT[ids[1]].mood+". Which feels more like you?",{stage:"compare",alternatives:ids});}
+  const id=top[0].id,pr=PRODUCT[id],matches=p.likes.filter(w=>TASTE_TAGS[id].includes(w)).sort((a,b)=>Number(evidence.get(b)?.now)-Number(evidence.get(a)?.now)).slice(0,3);
+  const repeated=history.filter(x=>x.role==="assistant").slice(-2).some(x=>has(normalize(x.content),pr.name));
+  const note=specific.length?" I can’t confirm "+join(specific)+" as "+(specific.length===1?"a note":"notes")+" in it.":"";
+  return out((repeated?"Your preference for "+join(matches)+" still points in that direction.":"With your preference for "+join(matches)+", I’d explore "+pr.name+" — "+pr.profile+".")+note,{stage:"recommend",kit:id});
+ }
+ if(!allowed&&!named.length&&wantsTaste&&!/\b(how|why|what is|what are)\b/.test(q)){
+  const descriptions={vanilla:"soft, sweet warmth",gourmand:"edible-inspired warmth",caramel:"toasted sweetness",oud:"deep resinous woods",patchouli:"earthy woody depth",vetiver:"dry grassy woods",sandalwood:"creamy soft woods",coffee:"roasted bitterness",chocolate:"cacao-like richness",smoky:"dry smoky depth",leather:"smooth or smoky leathery character",green:"leafy freshness",herbal:"aromatic freshness",bergamot:"bright bitter citrus",neroli:"fresh orange blossom",rose:"petal-like floral softness",jasmine:"rich white florals",iris:"powdery elegance",peony:"airy florals",grapefruit:"tart citrus",mandarin:"juicy citrus"};
+  if(specific.length)return out("If you enjoy "+join(specific)+", look for "+join(specific.map(w=>descriptions[w]))+". Test the dry-down on skin."+(p.dislikes.length?" Avoid scents dominated by "+join(p.dislikes.slice(0,3))+".":""));
+  const direction=adviceDirection(p);
+  if(direction)return out("That points towards "+direction+".");
+  if(disliked.length)return out("Got it — I’ll avoid "+join(disliked)+". What scents do you enjoy instead?");
+ }
+ return null;
+}
+
 function salesAnswer(question,history=[],page=""){
  const q=cleanQuery(question),p=salesProfile(q,history,page),id=p.selected||p.match,product=PRODUCT[id],last=history.filter(x=>x&&x.role==="assistant").at(-1)?.content||"";
  const ans=(text,kit,action)=>({reply:shortAnswer(text,detailRequested(q)?120:55),...(kit?{kit}:{}),...(action?{action}:{}),stage:p.stage});
@@ -243,7 +320,7 @@ function masterContext(question,history=[],page="",rawCommerce){
 }
 function priceText(x){return "R"+x.price.toLocaleString("en-ZA").replace(/\s/g,",")+" / USD "+x.usd_price;}
 /* REV239.31 — conversational pacing: social turns are not commercial intent. */
-const PERSONALITY_VERSION="239.33";
+const PERSONALITY_VERSION="239.34";
 const PERSONALITY_POLICY="Understand conversational subtext. A harmless joke, pun or cheeky double meaning is social banter, not a fragrance preference, sales lead or request for a quiz. Reply with a short playful comeback, then let the visitor lead. For example: Oh, you’re naughty! 😂 I walked right into that one. Or: Cheeky! I see what you did there. Never assign gender or infer sexual preferences, reciprocate sexual advances, or turn personal remarks into marketing signals. Keep humour nonsexual and suitable for everyone. If the visitor clearly asks a fragrance question, answer it instead. Be quick-witted, cheeky, charming and conversational. Use playful observations and confident, specific language, with occasional South African warmth; mirror the visitor’s humour without repeating punchlines. Example: I wish screens came with a sniff button! Or: Your perfume wardrobe can have a little drama without your budget joining in. If someone asks whether a kit suits them, make the uncertainty useful: compare its published character with their favourite scents. No guaranteed satisfaction, pressure to sacrifice essentials, invented offers or guilt. Sound like a relaxed, attentive fragrance concierge, while remaining honest that you are AI. Match the conversational depth to the customer's message. A greeting gets a greeting, never a fragrance fact, a sales pitch or an unsolicited quiz. Small talk gets small talk; never pretend to have a personal life, body or feelings. Let customers lead. Answer direct questions immediately, without mandatory discovery. Offer a free Scent Match when they express interest in exploring their own taste, not at every hello. Reflect one concrete preference before offering advice. Ask at most one natural question when needed, and no question after a complete answer or farewell. Use short, natural turns, usually one or two sentences, no forced emojis, scripted enthusiasm, mood manipulation, invented performance or therapeutic claims. Respect a change of topic and do not treat a polite acknowledgment as permission to sell.";
 /* REV239.33 — social wit, with no commercial side effects. */
 function banterTurn(question,history=[]){
@@ -261,19 +338,19 @@ function socialTurn(question,history=[]){
  const reply=text=>({reply:text,locked:true,stage:"social"});
  const banter=banterTurn(question,history);if(banter)return banter;
  if(/^(hi|hey|hello|hiya|good morning|good afternoon|good evening|salaam|salam|howzit)( there| layla)?$/.test(q)){
-  if(greeted)return reply("Hey again! What’s on your mind?");
+  if(greeted)return reply("Hey again!");
   if(q.startsWith("good morning"))return reply("Good morning! Lovely to meet you.");
   if(q.startsWith("good afternoon"))return reply("Good afternoon! Lovely to meet you.");
   if(q.startsWith("good evening"))return reply("Good evening! Lovely to meet you.");
   if(/^(salaam|salam)/.test(q))return reply("Salaam! Lovely to meet you.");
-  return reply("Hey! Lovely to meet you. How’s your day going?");
+  return reply("Hey! What can I help you with?");
  }
- if(/^(how are you|how are you doing|how s it going|how are things|howzit going|how are u)( layla| today)?$/.test(q))return reply("I’m here and happy to chat. How are things with you?");
- if(/^(good|great|fine|well|not bad|pretty good|all good|good thanks|great thanks|fine thanks|i m good|i m fine|i m well|i am good|i am fine|im good|im fine|doing well|very well)( and you)?$/.test(q)&&/day going|how are things|how are you/i.test(last))return reply("Lovely to hear. What brings you by today?");
- if(/^(bad|not great|not so good|rough day|a rough day|tired|long day)$/.test(q)&&/day going|how are things|how are you/i.test(last))return reply("Sounds like it’s been a long one. We can keep things easy. What’s on your mind?");
+ if(/^(how are you|how are you doing|how s it going|how are things|howzit going|how are u)( layla| today)?$/.test(q))return reply("All set to help. Hope you’re well!");
+ if(/^(good|great|fine|well|not bad|pretty good|all good|good thanks|great thanks|fine thanks|i m good|i m fine|i m well|i am good|i am fine|im good|im fine|doing well|very well)( and you)?$/.test(q)&&/day going|how are things|how are you/i.test(last))return reply("Lovely to hear!");
+ if(/^(bad|not great|not so good|rough day|a rough day|tired|long day)$/.test(q)&&/day going|how are things|how are you/i.test(last))return reply("Sounds like a long day. I’m here if you need me.");
  if(/^(thanks|thank you|thank u|cheers|much appreciated|thanks layla|thank you layla)$/.test(q))return reply("You’re very welcome.");
  if(/^(bye|goodbye|see you|see you later|good night|talk later|bye layla)$/.test(q))return reply("Take care! Lovely chatting with you.");
- if(/^(ok|okay|cool|nice|alright|got it|understood|sounds good)$/.test(q)&&!/would you like|shall we|do you want|want me to|ready to|can i show/i.test(last))return reply("Of course.");
+ if(/^(ok|okay|cool|nice|alright|got it|understood|sounds good)$/.test(q)&&!/would you like|shall we|do you want|want me to|ready to|can i show/i.test(last))return reply("Got you.");
  return null;
 }
 function masterPreflight(question,history=[],page="",rawCommerce){
@@ -374,6 +451,7 @@ function occasionReply(question,history,page,profile){
  const follow=prior&&/^(?:(?:it s|its|it is|in the|a|the|at|i m|im|i am)\s+)*(?:daytime|day time|morning|afternoon|garden|outdoors|evening|night|bride|groom|guest|bridesmaid)(?:\s+(?:wedding|reception|ceremony|event|please|guest|outdoors))?$/.test(q);
  if(!((current&&(/\b(suggest|recommend|choose|which|what|want|looking|wear|suit|best|for|attending|going|need|help|my wedding)\b/.test(q)||q.split(" ").length<=3))||follow)||/\b(price|cost|shipping|delivery|safe|allerg\w*|ingredients?|apply|layer|how long|history|what is a|what are|compare|difference|refund|return|buy|order)\b/.test(q))return null;
  const key=current||eventKey(prior),e=EVENTS[key];if(!e)return null;
+ if(!profile.retailAllowed){const direction=adviceDirection(profile);return{reply:direction?"For this occasion, I’d stay with "+direction+" — choose the strength to suit the setting.":"For "+key+", choose a scent character you enjoy. Would you prefer something light and fresh or richer and warmer?",stage:"education",locked:true};}
  const day=/\b(daytime|day time|morning|afternoon|garden|outdoors|outdoor|beach|brunch|lunch)\b/.test(q);
  const night=/\b(evening|night|after dark|black tie|gala)\b/.test(q);
  const oldDay=follow&&!day&&!night&&/\b(daytime|morning|afternoon|garden|outdoor)\b/.test(prior||"");
@@ -391,7 +469,7 @@ function occasionReply(question,history,page,profile){
  const intro=own?"For your own wedding, I'd choose a scent that feels unmistakably you.":follow&&night?"For the evening, a little depth would be lovely.":follow&&day?"For daytime, I'd keep it light and elegant.":e.intro;
  if(names.length===1&&eligible(names[0]))return answer(PRODUCT[names[0]].name+" could suit the occasion if you enjoy "+descriptions[names[0]]+".",names[0]);
  if(knownTime||subtle||requested.n>0||first===second){
-  const best=choose(requested.n>0?requested.id:subtle?"clean-skin":night||oldNight?e.night:e.day);
+  const best=choose(profile.match|| (requested.n>0?requested.id:subtle?"clean-skin":night||oldNight?e.night:e.day));
   return answer(intro+" I'd lean towards "+PRODUCT[best].name+" — "+descriptions[best]+"."+(knownTime||first===second?"":" Is it a daytime or evening event?"),best);
  }
  return answer(intro+" "+PRODUCT[first].name+" would be lovely for a lighter daytime mood; "+PRODUCT[second].name+" for a richer evening feel. Is it a daytime celebration or an evening event?");
@@ -500,10 +578,12 @@ function masterAnswer(question,history=[],page="",commerce){
  const direction=adviceDirection(p);
  if(direction)return{reply:"That’s a lovely direction. I’d explore "+direction+". Is that usually what draws you to a fragrance?",stage:"discovery",locked:true};
  }
+ const attentive=attentiveRetailTurn(question,clean,page,p);if(attentive){if(["SOLD_OUT","CLOSED","ARCHIVED","PRELAUNCH","COUNTDOWN","STALE","UNKNOWN"].includes(p.commerce.state)){delete attentive.kit;delete attentive.alternatives;}return attentive;}
  const occasion=occasionReply(question,clean,page,p);if(occasion){if(["SOLD_OUT","CLOSED","ARCHIVED","PRELAUNCH","COUNTDOWN","STALE"].includes(p.commerce.state))delete occasion.kit;return occasion;}
  if(p.level==="specialist"&&/\b(w w|v v|concentration basis)\b/.test(q))return{reply:"Weight-by-weight is a mass fraction, while volume-by-volume is a volume fraction. Comparisons need the same basis and finished-product definition. An EDP label cannot establish an exact concentration."};
  if(p.dislikes.length&&!p.match&&/\b(hate|dislike|avoid|don t like|dont like|not for me)\b/.test(q))return{reply:"That's useful to know. I wouldn't push a fragrance built around a character you dislike. What scent direction do you enjoy instead?"};
  const result=salesAnswer(q,clean,page);
+ if(!p.retailAllowed&&result.kit){const direction=adviceDirection(p);return{reply:direction?"I’d explore "+direction+".":"Tell me what fragrance character you enjoy, and we can narrow it down.",stage:"education",locked:true};}
  // No purchase links for gated releases; product browsing can continue via the collection.
  if(result.action==="purchase")return{reply:"Please check the current product page for the latest price and availability.",link:"shop",locked:true};
  if(result.kit&&["SOLD_OUT","CLOSED","ARCHIVED","PRELAUNCH","COUNTDOWN","STALE"].includes(p.commerce.state))delete result.kit;
@@ -541,7 +621,7 @@ function motionIntent(question,result={},profile={}){
  return String(result.reply||"").includes("?")?"discover":"explain";
 }
 
-const engine={SCENT_MATCH,scentMatchSections,KB,SYSTEM,FACTS,PRODUCT,retrieve,localReply,safeCustomerReply,contextualReply,productContext,salesProfile,salesAnswer,SALES_POLICY,salesChips,MASTER_POLICY,MASTER_LINKS,masterSensitive,cleanHistory,masterContext,masterPreflight,masterAnswer,adviceOnly,purchaseIntent,purchaseHesitation,socialTurn,PERSONALITY_VERSION,PERSONALITY_POLICY,normalizeCommerce,technicalLevel,LAYLA_VOICE,CULTURAL_POLICY,portraitReply,MOTION_CUES,motionIntent};
+const engine={retailPermission,tasteEvidence,attentiveRetailTurn,SCENT_MATCH,scentMatchSections,KB,SYSTEM,FACTS,PRODUCT,retrieve,localReply,safeCustomerReply,contextualReply,productContext,salesProfile,salesAnswer,SALES_POLICY,salesChips,MASTER_POLICY,MASTER_LINKS,masterSensitive,cleanHistory,masterContext,masterPreflight,masterAnswer,adviceOnly,purchaseIntent,purchaseHesitation,socialTurn,PERSONALITY_VERSION,PERSONALITY_POLICY,normalizeCommerce,technicalLevel,LAYLA_VOICE,CULTURAL_POLICY,portraitReply,MOTION_CUES,motionIntent};
 if(typeof module==="object"&&module.exports){module.exports=engine;return;}
 if(root.__TABAQ_LOCAL_GUIDE__)return;root.__TABAQ_LOCAL_GUIDE__=true;
 let shell,panel,messages,input,status,launcher,enableBtn,downloadNote,send,notice,session=null,preparing=false,busy=false,history=[],cloud=true,autoShown=false;
@@ -588,7 +668,7 @@ async function sharedAsk(question){
  // Render only the existing typed, validated actions. No generated HTML or arbitrary URL.
  return {...j,mode:"shared"};
 }
-const WELCOME="Hi, I’m Layla. Lovely to have you here."
+const WELCOME="Hi, I’m Layla."
 const SESSION_KEY="tabaq_layla_session_v2";
 const currentProduct=productContext(location.pathname);
 let transcript=[],restoring=false,quickPanel,quietChips=false,dropReady=false,dropInvited=false;
@@ -689,7 +769,7 @@ function saveVisit(){if(restoring||!shell)return;try{sessionStorage.setItem(SESS
 const create=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!=null)n.textContent=txt;return n;};
 function state(t,mode){status.textContent=t;status.className="tabaq-guide-status"+(mode?" "+mode:"");}
 function bubble(t,role="bot",record=true){const n=create("div","tabaq-guide-msg "+role,t);messages.append(n);if(record&&!restoring&&!masterSensitive(t)){const item={role,text:String(t).slice(0,1500)};transcript.push(item);n._laylaRecord=item;saveVisit();}messages.scrollTop=messages.scrollHeight;return n;}
-function renderSalesChips(){if(!quickPanel)return;quickPanel.hidden=quietChips;if(quietChips){quickPanel.replaceChildren();return;}const last=history.filter(x=>x.role==="user").at(-1)?.content||"";const p=salesProfile(last,history.slice(0,-1),currentProduct);quickPanel.replaceChildren();const early=!last||!!socialTurn(last,history.slice(0,-1))||history.filter(x=>x.role==="user").length<2;const chips=early?[["Explore my scent","Create my scent portrait"],["Just curious","What is fragrance layering?"]]:[["My free Scent Match","Create my scent portrait"],["Ask about fragrance","What is an accord?"],["Take a tour","Take me on a tour"],...salesChips(p,currentProduct),["Next drop","Join Drop Access"],["WhatsApp Layla","What is your WhatsApp number?"]];for(const [label,question]of chips){const b=create("button","",label);b.type="button";b.onclick=()=>ask(question);quickPanel.append(b);}}
+function renderSalesChips(){if(!quickPanel)return;quickPanel.hidden=quietChips;quickPanel.replaceChildren();if(quietChips)return;const last=history.filter(x=>x.role==="user").at(-1)?.content||"";const chips=[["My free Scent Match","Create my scent portrait"],["Explore fragrance","What is fragrance layering?"]];if(last&&retailPermission(last,history.slice(0,-1),currentProduct))chips[1]=["Compare kits","Show me all the kits"];for(const [label,question]of chips){const b=create("button","",label);b.type="button";b.onclick=()=>ask(question);quickPanel.append(b);}}
 function officialLink(box,id){const item=MASTER_LINKS[id];if(!item)return;const a=create("a","layla-kit-link",item.label+" →");a.href=item.href;if(id==="whatsapp"){a.target="_blank";a.rel="noopener noreferrer";}a.addEventListener("click",saveVisit);box.append(a);}
 
 /* Explicit opt-in, isolated from chat and AI. */
@@ -798,7 +878,7 @@ function build(){
  /* REV239.13 — the character and speech bubble are the sole permanent launcher. */
  welcomeSlot=create("span","layla-launcher-art");const speech=create("span","layla-launcher-speech");speech.append(create("span","layla-launcher-kicker","TABAQ · AI CONCIERGE"),create("span","layla-launcher-copy",WELCOME));launcher.append(speech,welcomeSlot);makeAvatar();
  shell.append(panel,launcher,whatsappContactIcon("layla-whatsapp-closed"));document.body.append(shell);syncLaylaViewport();window.visualViewport?.addEventListener("resize",syncLaylaViewport,{passive:true});window.visualViewport?.addEventListener("scroll",syncLaylaViewport,{passive:true});window.addEventListener("resize",syncLaylaViewport,{passive:true});
- const visit=readVisit();if(visit){restoring=true;tourIndex=Number.isInteger(visit.tourIndex)&&visit.tourIndex>=0&&visit.tourIndex<TOUR.length?visit.tourIndex:-1;quietChips=visit.quiet===true;dropInvited=visit.dropInvited===true;history=cleanHistory(visit.history);transcript=Array.isArray(visit.transcript)?visit.transcript.filter(x=>x&&["user","bot"].includes(x.role)&&typeof x.text==="string"&&!masterSensitive(x.text)).slice(-24):[];for(const item of transcript){const n=bubble(item.text,item.role,false);n._laylaRecord=item;if(item.kit&&!item.alternatives?.includes(item.kit))kitLink(n,item.kit);if(Array.isArray(item.alternatives))for(const id of item.alternatives.slice(0,2))if(PRODUCT[id])kitLink(n,id);if(item.portrait)portraitCard(n,item.portrait);if(MASTER_LINKS[item.link])officialLink(n,item.link);}restoring=false;if(!transcript.length)bubble(WELCOME);if(visit.open){open(false);if(tourIndex>=0){const step=TOUR[tourIndex];if(location.hash==="#"+step.id&&productContext(visit.page)!==currentProduct){const n=bubble(step.text);tourControls(n);}else{const n=messages.querySelector(".bot:last-child");if(n)tourControls(n);}}if(currentProduct&&productContext(visit.page)!==currentProduct&&!quietChips&&!NO_SALE.test(history.filter(x=>x.role==="user").at(-1)?.content||"")){playCue("show_product");const intro=bubble(VISION[currentProduct]+" Ask me anything about this kit.");history.push({role:"assistant",content:intro.textContent});history=history.slice(-16);saveVisit();}}else saveVisit();}else{bubble(WELCOME);saveVisit();}
+ const visit=readVisit();if(visit){restoring=true;tourIndex=Number.isInteger(visit.tourIndex)&&visit.tourIndex>=0&&visit.tourIndex<TOUR.length?visit.tourIndex:-1;quietChips=visit.quiet===true;dropInvited=visit.dropInvited===true;history=cleanHistory(visit.history);transcript=Array.isArray(visit.transcript)?visit.transcript.filter(x=>x&&["user","bot"].includes(x.role)&&typeof x.text==="string"&&!masterSensitive(x.text)).slice(-24):[];for(const item of transcript){const n=bubble(item.text,item.role,false);n._laylaRecord=item;if(item.kit&&!item.alternatives?.includes(item.kit))kitLink(n,item.kit);if(Array.isArray(item.alternatives))for(const id of item.alternatives.slice(0,2))if(PRODUCT[id])kitLink(n,id);if(item.portrait)portraitCard(n,item.portrait);if(MASTER_LINKS[item.link])officialLink(n,item.link);}restoring=false;if(!transcript.length)bubble(WELCOME);if(visit.open){open(false);if(tourIndex>=0){const step=TOUR[tourIndex];if(location.hash==="#"+step.id&&productContext(visit.page)!==currentProduct){const n=bubble(step.text);tourControls(n);}else{const n=messages.querySelector(".bot:last-child");if(n)tourControls(n);}}if(currentProduct&&productContext(visit.page)!==currentProduct&&!quietChips&&!NO_SALE.test(history.filter(x=>x.role==="user").at(-1)?.content||"")){playCue("show_product");saveVisit();}}else saveVisit();}else{bubble(WELCOME);saveVisit();}
  renderSalesChips();window.addEventListener("pagehide",()=>{saveVisit();clearAmbient();avatarAnim?.pause();motionPlaying=false;});window.addEventListener("pageshow",syncMotion);document.addEventListener("visibilitychange",syncMotion);reducedMotion.addEventListener("change",syncMotion);input.addEventListener("input",()=>{if(busy)return;playCue("listen");clearTimeout(typingTimer);typingTimer=setTimeout(()=>{typingTimer=0;if(!busy)playCue("idle",true);},1800);});
  launcher.onclick=()=>shell.classList.contains("is-open")?close():open();exit.onclick=()=>{close();launcher.focus({preventScroll:true});};form.onsubmit=e=>{e.preventDefault();if(busy)return;const q=input.value;input.value="";ask(q);};
  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&shell.classList.contains("is-open"))close();});

@@ -475,17 +475,18 @@ let shell,panel,messages,input,status,launcher,enableBtn,downloadNote,send,notic
 const SHARED_LAYLA_ENDPOINT="https://layla-tabaq-cloud.layla-tabaq-cloud.workers.dev/api/layla";
 const SHARED_LAYLA_KEY="tabaq.one-layla.session";
 const SHARED_LAYLA_ACTIVE="tabaq.one-layla.active";
-let sharedSession="",sharedRequired=false,sharedStateKnown=false,sharedBoot=null;
+let sharedSession="",sharedRequired=false,sharedBoot=null,sharedCheckedAt=0;
 try{sharedSession=sessionStorage.getItem(SHARED_LAYLA_KEY)||"";sharedRequired=sessionStorage.getItem(SHARED_LAYLA_ACTIVE)==="1";}catch(_){}
 function setSharedRequired(){sharedRequired=true;try{sessionStorage.setItem(SHARED_LAYLA_ACTIVE,"1");}catch(_){}}
 function validShared(j){return j?.service==="layla-tabaq-cloud"&&j?.tools_contract==="tabaq-tools-v1"&&/^3\.(?:[2-9]|[1-9]\d+)\.\d+$/.test(j.engine_version||"");}
 async function resolveShared(){
  if(sharedRequired)return true;
  if(sharedBoot)return sharedBoot;
+ if(Date.now()-sharedCheckedAt<20000)return false;
  sharedBoot=(async()=>{try{
   const r=await fetch("/api/layla",{cache:"no-store",signal:AbortSignal.timeout(4000)});
   if(!r.ok)throw Error("Website configuration unavailable");
-  const j=await r.json();sharedStateKnown=j.toolsContract==="tabaq-tools-v1";
+  const j=await r.json();
   if(j.sharedRequired===true){setSharedRequired();return true;}
   // Worker readiness is also an owner-controlled activation switch.
   const h=await fetch(SHARED_LAYLA_ENDPOINT,{cache:"no-store",credentials:"omit",signal:AbortSignal.timeout(3500)});
@@ -493,7 +494,7 @@ async function resolveShared(){
  }catch(_){}
  return sharedRequired;
  })();
- try{return await sharedBoot;}finally{sharedBoot=null;}
+ try{return await sharedBoot;}finally{sharedBoot=null;sharedCheckedAt=Date.now();}
 }
 async function resetShared(){
  const id=sharedSession;sharedSession="";try{sessionStorage.removeItem(SHARED_LAYLA_KEY);}catch(_){}
@@ -664,7 +665,7 @@ function portraitCard(box,p){
 
 function kitLink(box,id){if(!PRODUCT[id])return;const action=box._laylaRecord?.action;const same=currentProduct===id;
  if(action==="purchase"&&same&&document.querySelector("[data-add]")){
- const b=create("button","layla-kit-link layla-cart-action","Add "+PRODUCT[id].name+" to cart →");b.type="button";b.style.cssText="background:none;border:0;padding:0;text-align:left;cursor:pointer";b.addEventListener("click",async()=>{if(b.disabled)return;b.disabled=true;try{const check=await fetch("/api/layla",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:"How do I buy this kit?",page:id,history:[]}),signal:AbortSignal.timeout(3500)});const result=check.ok?await check.json():null;if(result?.action==="purchase"&&result.kit===id){saveVisit();const target=document.querySelector("[data-add]");if(target){playCue("purchase");target.click();}}else{const msg=bubble(result?.reply||"I can’t confirm availability at the moment. Please check the current collection.");officialLink(msg,"shop");}}catch(_){const msg=bubble("I can’t confirm availability right now. Please check the current collection.");officialLink(msg,"shop");}finally{b.disabled=false;}});box.append(b);
+ const b=create("button","layla-kit-link layla-cart-action","Add "+PRODUCT[id].name+" to cart →");b.type="button";b.style.cssText="background:none;border:0;padding:0;text-align:left;cursor:pointer";b.addEventListener("click",async()=>{if(b.disabled)return;b.disabled=true;try{let result;if(await resolveShared()){result=await sharedAsk("How do I buy this kit?");}else{const check=await fetch("/api/layla",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:"How do I buy this kit?",page:id,history:[]}),signal:AbortSignal.timeout(3500)});result=check.ok?await check.json():null;}if(result?.action==="purchase"&&result.kit===id){saveVisit();const target=document.querySelector("[data-add]");if(target){playCue("purchase");target.click();}}else{const msg=bubble(result?.reply||"I can’t confirm availability at the moment. Please check the current collection.");officialLink(msg,"shop");}}catch(_){const msg=bubble("I can’t confirm availability right now. Please check the current collection.");officialLink(msg,"shop");}finally{b.disabled=false;}});box.append(b);
  }else if(!same){const a=create("a","layla-kit-link","Explore "+PRODUCT[id].name+" →");a.href="/"+id+".html";a.addEventListener("click",saveVisit);box.append(a);}
  if(box._laylaRecord){box._laylaRecord.kit=id;saveVisit();}}
 function compactMobile(){return matchMedia("(max-width: 700px), (pointer: coarse) and (max-height: 550px)").matches;}
@@ -682,6 +683,7 @@ async function ask(question){
  result=await sharedAsk(question);mode="shared";cloud=true;
  }else{
  const r=await fetch("/api/layla",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:question,history:past,page:currentProduct}),signal:AbortSignal.timeout(13000)});
+ if(r.status===409){const status=await r.json().catch(()=>null);if(status?.contract==="tabaq-tools-v1"){setSharedRequired();result=await sharedAsk(question);mode="shared";cloud=true;}}
  if(r.ok){const j=await r.json();if(typeof j.reply==="string"&&j.reply.trim()){result=j;mode=j.mode||"library";if(mode==="cloud")cloud=true;}}}}
  }catch(_){if(sharedRequired)result={reply:"I can’t reach my fragrance engine at the moment. Please try again shortly, or use our WhatsApp contact.",link:"whatsapp",locked:true,mode:"shared"};}
  if(!sharedRequired&&(!result||mode==="library")&&session&&!sensitive&&!result?.locked&&!masterPreflight(question,past,currentProduct)&&!["browse","purchase","objection"].includes(salesProfile(question,past,currentProduct).stage)){try{const notes=retrieve(question,6).filter(x=>x[0]!=="TABAQ").map(x=>x[2]).join("\n");const reply=await session.prompt("Relevant knowledge: "+notes+"\nRecent conversation: "+JSON.stringify(past)+"\nCustomer question: "+question+"\nCurrent product: "+(PRODUCT[currentProduct]?.name||"None")+"\nStated shopping context: "+JSON.stringify(salesProfile(question,past,currentProduct)),{signal:AbortSignal.timeout(2500)});if(reply&&reply.trim()){result={reply};mode="device";}}catch(_){session=null;}}

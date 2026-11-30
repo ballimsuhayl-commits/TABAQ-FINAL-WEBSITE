@@ -10,6 +10,10 @@ const GROQ_MODELS=['openai/gpt-oss-120b','openai/gpt-oss-20b'];
 let groqStatus='not-tested';
 const MODELS=['nvidia/nemotron-3.5-lightning-free','reflection/beam-free'];
 const BASE='https://ai-gateway.vercel.sh/v1';
+/* REV239.24 — deterministic website skills, shared by the central Layla transport.
+ * Public read-only facts and presentation decisions; no AI requests or side effects on this route.
+ * Existing Vercel AI paths remain available only until the shared engine cutover. */
+const ONE_LAYLA_TOOLS='tabaq-tools-v1';
 const LIMIT=20,WINDOW=60000;const buckets=new Map();let pricing={expires:0,ids:[]},pricingPromise=null;let gatewayStatus='not-tested';
 function response(res,status,body){res.statusCode=status;res.setHeader('Content-Type','application/json; charset=utf-8');res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.end(JSON.stringify(body));}
 function auth(req){return process.env.AI_GATEWAY_API_KEY||(process.env.VERCEL==='1'?String(req.headers['x-vercel-oidc-token']||''):'')||process.env.VERCEL_OIDC_TOKEN;}
@@ -47,7 +51,12 @@ function groundReply(reply,question,fallback,plan){
  return text;
 }
 async function handle(req,res){
- const token=auth(req);if(req.method==='GET')return response(res,200,{ok:true,concierge:'Layla',revision:'239.19',groqConfigured:!!process.env.GROQ_API_KEY,cloudConfigured:!!token||!!process.env.GROQ_API_KEY,freeModels:MODELS,knowledgeEntries:KB.length,masterReferenceSections:REF_CHUNKS.length,commerceMode:commerceRecord().state,paidFallback:false,groqModels:GROQ_MODELS,groqStatus,gatewayStatus});
+ const token=auth(req);
+ if(req.method==='GET'){
+  const c=commerceRecord();
+  const toolCheck=new URL(req.url||'/api/layla','https://www.houseoftabaq.com').searchParams.get('tools')==='1';
+  if(toolCheck)return response(res,200,{contract:ONE_LAYLA_TOOLS,commerce:{state:c.state,verifiedDrop:c.verifiedDrop===true,launchAt:c.launchAt||null,products:c.products.map(p=>({id:p.id,name:PRODUCT[p.id]?.name||p.id,price:p.price,usd_price:p.usd_price,layers:p.layers,active:p.active,available:c.verifiedDrop===true&&p.available===true}))}});
+  return response(res,200,{ok:true,concierge:'Layla',revision:'239.24',toolsContract:ONE_LAYLA_TOOLS,sharedRequired:process.env.LAYLA_SHARED_ENGINE==='1',groqConfigured:!!process.env.GROQ_API_KEY,cloudConfigured:!!token||!!process.env.GROQ_API_KEY,freeModels:MODELS,knowledgeEntries:KB.length,masterReferenceSections:REF_CHUNKS.length,commerceMode:commerceRecord().state,paidFallback:false,groqModels:GROQ_MODELS,groqStatus,gatewayStatus});}
  if(req.method!=='POST')return response(res,405,{error:'method_not_allowed'});
  const origin=req.headers.origin;let host='';try{host=new URL(origin||'https://'+req.headers.host).hostname;}catch(_){}if(origin&&host!==String(req.headers.host||'').split(':')[0])return response(res,403,{error:'origin_not_allowed'});
  if(!permitted(req))return response(res,429,{error:'Please try again in a minute.'});
@@ -56,6 +65,16 @@ async function handle(req,res){
  const question=j.message.trim();const history=cleanHistory(j.history);
  const page=productContext(j.page);const commerce=commerceRecord();const profile=masterContext(question,history,page,commerce);const pre=masterPreflight(question,history,page,commerce);const fallback=masterAnswer(question,history,page,commerce);
  const answer=data=>response(res,200,{...data,motion:motionIntent(question,data,profile)});
+ if(j.intent==='one_layla_tools'){
+  const locked=!!(pre||fallback.locked||masterSensitive(question)||["browse","purchase","objection"].includes(profile.stage));
+  const result=pre||fallback;
+  // Always return the original deterministic result, including its validated portrait, exact ritual,
+  // links, and purchase metadata. Cloudflare—not another model—chooses the next conversational step.
+  return answer({...result,locked,mode:'library',contract:ONE_LAYLA_TOOLS,commerceState:commerce.state,verifiedDrop:commerce.verifiedDrop===true});
+ }
+ // Once the owner commits the cutover, ordinary website AI inference is disabled here.
+ // Existing locked checkout checks and deterministic tools below remain operational.
+ if(process.env.LAYLA_SHARED_ENGINE==='1'&&!pre&&!fallback.locked&&!masterSensitive(question)&&!["browse","purchase","objection"].includes(profile.stage))return response(res,409,{error:'Use the shared Layla engine.',contract:ONE_LAYLA_TOOLS});
  // Deterministic truth, safety, action and privacy gates run before any AI provider.
  if(pre||fallback.locked||masterSensitive(question)||["browse","purchase","objection"].includes(profile.stage))return answer({...(pre||fallback),locked:true,mode:"library"});
  const plan=occasionPlan(fallback);

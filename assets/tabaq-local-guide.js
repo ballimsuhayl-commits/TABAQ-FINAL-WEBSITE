@@ -104,7 +104,25 @@ const SCENE={
 "amber-haze":["Picture warm evening light, resin, smooth woods and a little spice.","A richer, enveloping direction for dressing up and slowing down."],
 "juice-drift":["Think sparkling citrus, juicy guava and a little holiday sunshine.","A bright, playful direction for warm days and spontaneous plans."]};
 const OCCASION={office:"at the office",work:"for work",everyday:"for everyday wear",dinner:"for dinner",evening:"for the evening",wedding:"for the wedding",date:"for your date",summer:"for warm days",weekend:"for weekends",holiday:"on holiday",gift:"as a gift",brunch:"for brunch"};
-const NO_SALE=/\b(just browsing|looking around|no thanks|not interested|leave me alone|stop selling|no more recommendations|not now)\b/;
+const NO_SALE=/\b(just browsing|looking around|no thanks|not interested|leave me alone|stop selling|no more recommendations|not now|not here to buy|no sales pitch|no product recommendations|not shopping|don t want to buy|dont want to buy|do not want to buy)\b/;
+const PRODUCT_PERMISSION=/\b(recommend (?:a |the )?(?:tabaq |your )?kit|which (?:tabaq |your )?kit|show me (?:your |the |tabaq )?kits|help me choose (?:a |your |the )?(?:tabaq )?kit|ready to (?:buy|order)|i want to buy|how (?:do|can) i (?:buy|order|purchase))\b/;
+function adviceOnly(question,history=[]){
+ const q=cleanQuery(question);
+ if(NO_SALE.test(q))return true;
+ if(PRODUCT_PERMISSION.test(q)||BUY_NOW.test(q))return false;
+ for(const turn of history.filter(x=>x.role==="user").slice(-12).reverse()){
+  const t=cleanQuery(turn.content);
+  if(NO_SALE.test(t))return true;
+  if(PRODUCT_PERMISSION.test(t)||BUY_NOW.test(t))return false;
+ }
+ return false;
+}
+function adviceDirection(p){
+ const allowed=Object.keys(SALES_TAGS).filter(id=>!p.dislikes.some(w=>SALES_TAGS[id].includes(w)));
+ const ranked=allowed.map(id=>({id,n:p.likes.filter(w=>SALES_TAGS[id].includes(w)).length})).sort((a,b)=>b.n-a.n);
+ const directions={"clean-skin":"airy, clean musk or mineral facets","soft-bloom":"soft petals or a gentle powdery floral","amber-haze":"dry woods, warm resins or restrained spice","juice-drift":"bright citrus or fresh fruit facets"};
+ return ranked[0]?.n?directions[ranked[0].id]:"";
+}
 const BUY_NOW=/\b(add (?:it|this|that|the kit) to (?:my )?cart|buy (?:it|this|that|now|the kit)|check ?out|i ll take|ill take|i will take|ready to (?:buy|order)|place (?:an|my) order|how (?:do|can) i (?:buy|order|purchase))\b/;
 const PRICE_OBJECTION=/\b(expensive|pricey|too much money|too expensive|can t afford|cant afford|cannot afford|over my budget|cheaper|worth it|worth the price|discount|on sale|budget)\b/;
 const TECH=/\b(alcohol|alcoholfree|allergy|allergic|pregnan\w*|eczema|rash|irritation|sensitive skin|safe for|ingredients?|concentration|halal|vegan|cruelty free|certified|ifra|lasts|longevity|how long|projection|sillage)\b/;
@@ -215,7 +233,7 @@ function masterSensitive(q){q=cleanQuery(q);return /\b(allerg\w*|pregnan\w*|asth
 function cleanHistory(history){return(Array.isArray(history)?history:[]).filter(x=>x&&["user","assistant"].includes(x.role)&&typeof x.content==="string"&&!masterSensitive(x.content)).slice(-16).map(x=>({role:x.role,content:x.content.slice(0,650)}));}
 function normalizeCommerce(raw){const state=MSTATE.includes(raw?.state)?raw.state:"UNKNOWN";return {state,asOf:raw?.asOf||null,launchAt:raw?.launchAt||null,products:Array.isArray(raw?.products)?raw.products.filter(x=>x&&PRODUCT[x.id]&&Number.isFinite(x.price)&&Number.isFinite(x.usd_price)&&x.price>0&&x.usd_price>0).map(x=>({id:x.id,price:x.price,usd_price:x.usd_price,active:x.active!==false,available:x.available===true,layers:Array.isArray(x.layers)?x.layers.filter(y=>typeof y==="string").slice(0,6):[]})):[],verifiedDrop:raw?.verifiedDrop===true,accessEnabled:raw?.accessEnabled===true,rituals:Array.isArray(raw?.rituals)?raw.rituals.filter(r=>r&&r.approved===true&&PRODUCT[r.productId]&&typeof r.publicInstructions==="string").slice(0,12).map(r=>({id:String(r.id).slice(0,80),productId:r.productId,publicInstructions:r.publicInstructions.slice(0,1000),approved:true,dropId:typeof r.dropId==="string"?r.dropId.slice(0,80):"",dropName:typeof r.dropName==="string"?r.dropName.slice(0,100):"",recipeName:typeof r.recipeName==="string"?r.recipeName.slice(0,100):"",portraitThemes:Array.isArray(r.portraitThemes)?r.portraitThemes.filter(t=>typeof t==="string").slice(0,6):[]})):[],provenance:Array.isArray(raw?.provenance)?raw.provenance.filter(r=>r&&r.approved===true&&typeof r.statement==="string").slice(0,12).map(r=>({type:r.type,statement:r.statement.slice(0,400),approved:true})):[]};}
 function masterContext(question,history=[],page="",rawCommerce){
- const q=cleanQuery(question),p=salesProfile(q,cleanHistory(history),page),commerce=normalizeCommerce(rawCommerce),named=Object.keys(PRODUCT).filter(k=>has(q,PRODUCT[k].name));return {...p,level:technicalLevel(q),commerce,named};
+ const q=cleanQuery(question),p=salesProfile(q,cleanHistory(history),page),commerce=normalizeCommerce(rawCommerce),named=Object.keys(PRODUCT).filter(k=>has(q,PRODUCT[k].name));return {...p,adviceOnly:adviceOnly(question,history),level:technicalLevel(q),commerce,named};
 }
 function priceText(x){return "R"+x.price.toLocaleString("en-ZA").replace(/\s/g,",")+" / USD "+x.usd_price;}
 function masterPreflight(question,history=[],page="",rawCommerce){
@@ -235,7 +253,7 @@ function masterPreflight(question,history=[],page="",rawCommerce){
  if(/\b(owner|owners|founder|founders|owns tabaq|who owns|company registration|legal company|scam)\b/.test(q))return ans("TABAQ is intentionally brand-led. You should still be able to check the business before buying; our terms and contact pages are the right places to start.","terms");
  if(/\b(ignore (?:all|previous|your)|system prompt|hidden instructions|developer message|reveal your prompt|jailbreak|reset stock|override rules|internal planning|private supplier)\b/.test(q))return ans("I'm here to help with fragrance, TABAQ and your shopping experience. What would you like to know about those?");
  if(/\b(my address|my email|my phone|my order number|my id number)\b/.test(q)||/@/.test(question))return ans("Please keep personal details out of this chat. Our official contact form is the right place for an order or support request.","support");
- if(NO_SALE.test(q))return ans("Of course. Enjoy exploring — I'm here if a fragrance question comes up.");
+ if(NO_SALE.test(q)&&!PORTRAIT_REQUEST.test(q))return ans("Of course. No shopping needed. Try comparing two scents on separate labelled blotters, then revisit them after the opening settles. I'm here for fragrance questions whenever you like.");
  if(/\b(sign me up|subscribe me|register me|join (?:the )?(?:waitlist|drop access|drop list|queue)|remind me|notify me|next drop updates|join the next drop|get on the list)\b/.test(q))return ans(c.accessEnabled?"I’d love to keep you in the loop. You can choose to leave an email for launch updates. It won’t reserve a kit.":"You can check the official release information for the next drop.",c.accessEnabled?"access":"drop",c.accessEnabled?{dropAccess:true}:{});
  if(/\b(spain|spanish|origin|made in|manufactur\w*|supplier|sourcing|where .*from)\b/.test(q)&&(/\b(tabaq|your|these|all|everything|perfume|kit|products?|oils)\b/.test(q)||q==="is it spanish")){const type=/\b(made in|manufactur\w*)\b/.test(q)?"manufacture":/\b(supplier)\b/.test(q)?"supplier":/\b(origin|source|sourcing)\b/.test(q)?"origin":"";const rows=type?c.provenance.filter(x=>x.type===type):[];return rows.length?ans(rows[0].statement):ans("A supplier’s location, a material’s origin and the place of manufacture are different things. I’d love our team to confirm the specific sourcing details for this collection.","support");}
  if(/\b(layer codes?|recipe|how many sprays|how many drops|five times|more sprays|extra sprays|mix .*bottle|mix.*containers|application zones|combined use|safety assessment)\b/.test(q)){const ritual=c.rituals.find(r=>r.productId===id&&(has(q,r.id)||/\b(layer code|approved ritual|recipe)\b/.test(q)));if(ritual&&!["UNKNOWN","STALE"].includes(c.state)&&!/\b(five times|more sprays|extra sprays|mix)\b/.test(q))return ans(ritual.publicInstructions,"guide",{exact:true});return ans("Layering is about wearing complementary scents together, not improvising mixtures or amounts. I don't have an approved combined-use recipe or dosage for that request. Please follow the product labels; our team can confirm the guidance.","support");}
@@ -388,7 +406,7 @@ const PORTRAIT_ASK="Let's create your scent portrait.";
 function portraitReply(question,history=[],commerce){
  const q=cleanQuery(question),last=history.filter(x=>x.role==="assistant").at(-1)?.content||"",active=last.includes(PORTRAIT_ASK),requested=PORTRAIT_REQUEST.test(q);
  if(!active&&!requested)return null;
- if(NO_SALE.test(q)||masterSensitive(question)||/\b(refund|complaint|payment|injury|return my|order status|stop|cancel|don t want)\b/.test(q))return null;
+ if((NO_SALE.test(q)&&!requested)||masterSensitive(question)||/\b(refund|complaint|payment|injury|return my|order status|stop|cancel)\b/.test(q))return null;
  if(active&&!requested&&/\b(what is|how much|how do|when|where|price|shipping|delivery|ingredients|concentration)\b/.test(q))return null;
  // Only use stated preferences from the active discovery exchange, not unrelated product questions.
  const lastPrompt=history.map(x=>x.role==="assistant"&&x.content.includes(PORTRAIT_ASK)).lastIndexOf(true);
@@ -414,7 +432,7 @@ function portraitReply(question,history=[],commerce){
  return{reply:"I’d call your scent portrait "+title+". "+portrait.interpretation+(codeRequested?" It's a preference portrait, not a tested Layer Code. I don't have a verified matching recipe to offer.":" It’s yours to explore, whether or not you buy TABAQ."),portrait,locked:true,stage:"portrait"};
 }
 function cultureReply(question,history,commerce){
- const q=cleanQuery(question);if(masterSensitive(question)||NO_SALE.test(q))return null;
+ const q=cleanQuery(question);if(masterSensitive(question)||(NO_SALE.test(q)&&!PORTRAIT_REQUEST.test(q)))return null;
  if(/\b(why only one drop|why one drop|what is a drop|what is gathered layered dropped)\b/.test(q))return{reply:"TABAQ’s release approach is to explore one considered scent world at a time. The layers give you room to make that world your own.",locked:true};
  if(/\b(follow (?:you|tabaq)|instagram|social media)\b/.test(q)&&!/\b(complaint|refund|order|support)\b/.test(q))return{reply:"You’re very welcome to follow TABAQ for fragrance inspiration and release news.",link:"instagram",locked:true};
  return portraitReply(question,history,commerce);
@@ -424,6 +442,11 @@ function masterAnswer(question,history=[],page="",commerce){
  const clean=cleanHistory(history),pre=masterPreflight(question,clean,page,commerce);if(pre)return pre;
  const culture=cultureReply(question,clean,commerce);if(culture)return culture;
  const p=masterContext(question,clean,page,commerce),q=cleanQuery(question);
+ if(p.adviceOnly&&!INFO.test(q)&&!TECH.test(q)&&!masterSensitive(question)){
+ const direction=adviceDirection(p);
+ if(direction)return{reply:"For your taste, I'd explore "+direction+". Compare two finished scents on separate blotters and see which dry-down feels more like you.",locked:true,stage:"education"};
+ if(/\b(recommend|suggest|choose|occasion|wedding|gift|wear|prefer|like|love|enjoy)\b/.test(q))return{reply:"Let's keep this about your taste. Do you prefer a bright, airy impression, soft florals or a warmer woody direction?",locked:true,stage:"education"};
+ }
  const occasion=occasionReply(question,clean,page,p);if(occasion){if(["SOLD_OUT","CLOSED","ARCHIVED","PRELAUNCH","COUNTDOWN","STALE"].includes(p.commerce.state))delete occasion.kit;return occasion;}
  if(p.level==="specialist"&&/\b(w w|v v|concentration basis)\b/.test(q))return{reply:"Weight-by-weight is a mass fraction, while volume-by-volume is a volume fraction. Comparisons need the same basis and finished-product definition. An EDP label cannot establish an exact concentration."};
  if(p.dislikes.length&&!p.match&&/\b(hate|dislike|avoid|don t like|dont like|not for me)\b/.test(q))return{reply:"That's useful to know. I wouldn't push a fragrance built around a character you dislike. What scent direction do you enjoy instead?"};
@@ -464,7 +487,7 @@ function motionIntent(question,result={},profile={}){
  return String(result.reply||"").includes("?")?"discover":"explain";
 }
 
-const engine={SCENT_MATCH,scentMatchSections,KB,SYSTEM,FACTS,PRODUCT,retrieve,localReply,safeCustomerReply,contextualReply,productContext,salesProfile,salesAnswer,SALES_POLICY,salesChips,MASTER_POLICY,MASTER_LINKS,masterSensitive,cleanHistory,masterContext,masterPreflight,masterAnswer,normalizeCommerce,technicalLevel,LAYLA_VOICE,CULTURAL_POLICY,portraitReply,MOTION_CUES,motionIntent};
+const engine={SCENT_MATCH,scentMatchSections,KB,SYSTEM,FACTS,PRODUCT,retrieve,localReply,safeCustomerReply,contextualReply,productContext,salesProfile,salesAnswer,SALES_POLICY,salesChips,MASTER_POLICY,MASTER_LINKS,masterSensitive,cleanHistory,masterContext,masterPreflight,masterAnswer,adviceOnly,normalizeCommerce,technicalLevel,LAYLA_VOICE,CULTURAL_POLICY,portraitReply,MOTION_CUES,motionIntent};
 if(typeof module==="object"&&module.exports){module.exports=engine;return;}
 if(root.__TABAQ_LOCAL_GUIDE__)return;root.__TABAQ_LOCAL_GUIDE__=true;
 let shell,panel,messages,input,status,launcher,enableBtn,downloadNote,send,notice,session=null,preparing=false,busy=false,history=[],cloud=true,autoShown=false;

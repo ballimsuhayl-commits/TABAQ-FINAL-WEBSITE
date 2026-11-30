@@ -216,5 +216,17 @@
         }
       ]
     }
+  ],
+  "redirects": [
+    {
+      "source": "/fragrance-layering",
+      "destination": "/perfume-layering",
+      "permanent": true
+    },
+    {
+      "source": "/layering-kits",
+      "destination": "/fragrance-layering-kits",
+      "permanent": true
+    }
   ]
 }

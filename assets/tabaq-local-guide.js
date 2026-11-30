@@ -261,7 +261,8 @@ function dialogueFrame(question,history=[]){
  const register=conversationRegister(question,history),preference=tonePreference(question,history);
  const productTopic=/\b(perfume|fragrance|scent|cologne|kit|price|cost|buy|order|stock|shipping|delivery|recommend|smell|note|accord|layer|gift|sample|tabaq|clean skin|soft bloom|amber haze|juice drift)\b/.test(q);
  const continuation=/^(?:why|really|how so|and|go on|tell me more|what about that|the first one|the second one|the other one|first one|second one|that one|both|neither|yes|no|maybe)(?: please)?$/.test(q)&&!!last;
- const light=preference!=="serious"&&["playful","light"].includes(register)&&!productTopic&&!continuation&&!INFO.test(q)&&!TECH.test(q)&&!NO_SALE.test(q)&&!purchaseIntent(q)&&!purchaseHesitation(q)&&!masterSensitive(question)&&/\b(?:joke|joking|kidding|funny|cheeky|naughty|banter|lol|haha|ha ha|lmao|touche|made me laugh|good one|nice try|well played|you got me|caught you)\b/.test(q);
+ const statedTaste=/^(?:i |my )?(?:love|like|enjoy|prefer|hate|dislike|avoid|favourite (?:scent|smell) is|favorite (?:scent|smell) is)\b/.test(q)&&Object.values(SALES_TAGS).flat().some(w=>has(q,w));
+ const light=!statedTaste&&preference!=="serious"&&["playful","light"].includes(register)&&!productTopic&&!continuation&&!INFO.test(q)&&!TECH.test(q)&&!NO_SALE.test(q)&&!purchaseIntent(q)&&!purchaseHesitation(q)&&!masterSensitive(question)&&/\b(?:joke|joking|kidding|funny|cheeky|naughty|banter|lol|haha|ha ha|lmao|touche|made me laugh|good one|nice try|well played|you got me|caught you)\b/.test(q);
  return {register,preference,mode:register==="care"?"care":continuation?"continuation":light?"banter":"normal"};
 }
 function conversationRegister(question,history=[]){
@@ -282,7 +283,8 @@ function banterTurn(question,history=[]){
  if(masterSensitive(question)||NO_SALE.test(q)||purchaseIntent(q)||purchaseHesitation(q)||INFO.test(q)||TECH.test(q)||/\b(perfume|fragrance|scent|cologne|kit|price|refund|order|shipping|delivery|recommend|smell|ingredient|abuse|harass|uncomfortable|stop)\b/.test(q))return null;
  const cheek=/^(?:i (?:like|love|enjoy|prefer) (?:a |the )?(?:man s|mans|men s|mens|woman s|womans) pleasure|(?:you re|you are|youre) (?:naughty|cheeky|a tease|too funny)|(?:you |oh you )?(?:naughty|cheeky)(?: girl| boy| layla)?|that s what she said|thats what she said|i see what you did there|behave yourself|you make me laugh)(?: (?:lol|haha|ha ha))?$/.test(q);
  if(!cheek)return null;
- if(["care","polished"].includes(conversationRegister(question,history))||tonePreference(question,history)==="serious")return null;
+ if(conversationRegister(question,history)==="care")return null;
+ if(tonePreference(question,history)==="serious"||conversationRegister(question,history)==="polished")return {reply:"Understood.",locked:true,stage:"social"};
  const lines=["Oh, you’re naughty! 😂 I walked right into that one.","Cheeky! I see what you did there.","Ha! Touché. You got me there.","Well played. I should’ve seen that coming.","And here I thought I was the cheeky one."];
  const used=history.filter(x=>x.role==="assistant").map(x=>x.content);
  return {reply:lines.find(x=>!used.includes(x))||lines[2],locked:true,stage:"banter",motion:"humour"};
@@ -535,7 +537,14 @@ function masterAnswer(question,history=[],page="",commerce){
  const p=masterContext(question,clean,page,commerce),q=cleanQuery(question);
  const frame=dialogueFrame(question,clean);
  if(frame.mode==="banter")return {reply:"Ha! Well played. 😄",stage:"banter",motion:"humour"};
- if(frame.mode==="continuation"&&/^(?:the first one|the second one|the other one|first one|second one|that one|both|neither)(?: please)?$/.test(q))return {reply:"Which option do you mean? I want to make sure I’m following.",stage:"continuation"};
+ if(frame.mode==="continuation"&&/^(?:the first one|the second one|the other one|first one|second one|that one|both|neither)(?: please)?$/.test(q)){
+  const last=clean.filter(x=>x.role==="assistant").at(-1)?.content||"",names=Object.keys(PRODUCT).map(id=>({id,at:last.toLowerCase().indexOf(PRODUCT[id].name.toLowerCase())})).filter(x=>x.at>=0).sort((a,b)=>a.at-b.at);
+  if(names.length===2&&/\b(first|second) one\b/.test(q)){
+   const selected=PRODUCT[names[q.includes("second")?1:0].id];
+   return {reply:selected.name+" — "+selected.profile+". Is that the one you meant?",stage:"continuation"};
+  }
+  return {reply:"Which option do you mean? I want to make sure I’m following.",stage:"continuation"};
+ }
  if(p.adviceOnly&&!INFO.test(q)&&!TECH.test(q)&&!masterSensitive(question)){
  const direction=adviceDirection(p);
  if(direction&&(p.likes.some(w=>has(q,w))||/\b(recommend|suggest|choose|occasion|wedding|gift|wear|prefer|like|love|enjoy|what about)\b/.test(q)))return{reply:"For your taste, I'd explore "+direction+". Compare two finished scents on separate blotters and see which dry-down feels more like you.",locked:true,stage:"education"};

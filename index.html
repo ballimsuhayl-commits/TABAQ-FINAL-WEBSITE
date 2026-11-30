@@ -699,11 +699,11 @@ button,a,input,select,textarea{touch-action:manipulation}
 <section class="drop-band" id="drops">
   <div class="drop-panel">
     <div class="drop-copy">
-      <div><p class="eyebrow">Next drop</p><h2>The next drop is this box.</h2></div>
+      <div><p class="eyebrow" data-studio-kicker>Next drop</p><h2 data-studio-headline>The next drop is this box.</h2></div>
       <div>
-        <p>The next TABAQ drop extends the layering idea into a new presentation format while keeping the same clear ritual at the centre.</p>
-        <div class="drop-price">Next drop preview • join the list for launch notice</div>
-        <div class="btn-row" style="margin-top:18px"><a class="solid-btn" href="#newsletter">Join drop list</a><a class="outline-btn" href="#layer-guide">See layering flow</a></div>
+        <p data-studio-body>The next TABAQ drop extends the layering idea into a new presentation format while keeping the same clear ritual at the centre.</p>
+        <div class="drop-price" data-studio-status>Next drop preview • join the list for launch notice</div>
+        <div class="btn-row" style="margin-top:18px"><a class="solid-btn" data-studio-cta href="#newsletter">Join drop list</a><a class="outline-btn" href="#layer-guide">See layering flow</a></div>
       </div>
     </div>
     <div class="drop-image" data-motion-reveal aria-label="TABAQ next drop reveal">
@@ -1193,7 +1193,44 @@ document.addEventListener('visibilitychange',()=>{if(window.gsap&&window.gsap.gl
     if(st)st.create({trigger:stage,start:'top 80%',once:true,onEnter:run});else run();
   }
 
-  onReady(function(){waitForGsap(function(){initOriginalLayering();if(!(navigator.connection&&navigator.connection.saveData)){initHero();initTheatres();initFeatureStage();}if(window.ScrollTrigger)setTimeout(function(){try{window.ScrollTrigger.refresh(true)}catch(e){}},180)})});
+  /* REV239.25 — dashboard copy and verified drop clock, existing section only.
+     Restore original copy on unavailable/disabled feed; no purchase state changes. */
+  function initStudioCampaign(){
+    var section=document.getElementById('drops');if(!section||section.dataset.studioReady)return;
+    var nodes={kicker:section.querySelector('[data-studio-kicker]'),headline:section.querySelector('[data-studio-headline]'),body:section.querySelector('[data-studio-body]'),cta:section.querySelector('[data-studio-cta]'),status:section.querySelector('[data-studio-status]')};
+    if(Object.keys(nodes).some(function(k){return !nodes[k]}))return;section.dataset.studioReady='1';
+    var defaults={};Object.keys(nodes).forEach(function(k){defaults[k]=nodes[k].textContent});
+    var timer=0,refreshTimer=0,busy=false,drop=null;
+    function stopClock(){clearInterval(timer);timer=0;drop=null;}
+    function restore(){stopClock();Object.keys(nodes).forEach(function(k){nodes[k].textContent=defaults[k]});delete section.dataset.studioRelease;}
+    function paintClock(){
+      if(!drop||Date.parse(drop.validUntil)<=Date.now()){stopClock();nodes.status.textContent='Release details awaiting confirmation';return;}
+      var left=Date.parse(drop.launchAt)-Date.now();
+      if(!Number.isFinite(left)||left<=0){stopClock();nodes.status.textContent='Release status awaiting confirmation';return;}
+      var seconds=Math.ceil(left/1000),d=Math.floor(seconds/86400),h=Math.floor(seconds/3600)%24,m=Math.floor(seconds/60)%60,sec=seconds%60;
+      nodes.status.textContent='Drop opens in '+d+'d '+String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0');
+    }
+    function apply(j){
+      if(j.contract!=='tabaq-studio-v1'||!j.copy){restore();return;}
+      var keys=['kicker','headline','body','cta'],limits={kicker:36,headline:74,body:340,cta:32};
+      if(keys.some(function(k){return typeof j.copy[k]!=='string'||!j.copy[k].trim()||j.copy[k].length>limits[k]||/[<>]/.test(j.copy[k])})){restore();return;}
+      stopClock();keys.forEach(function(k){nodes[k].textContent=j.copy[k]});section.dataset.studioRelease=String(j.revision);
+      nodes.status.textContent='Drop details • join the list for updates';
+      var r=j.drop;if(!r||Date.parse(r.validUntil)<=Date.now())return;
+      if(r.state==='countdown'&&Date.parse(r.launchAt)>Date.now()){drop=r;paintClock();timer=setInterval(function(){if(!document.hidden)paintClock();},1000);}
+      else if(['closed','sold_out','archive'].includes(r.state))nodes.status.textContent='This drop is not open for purchase';
+      else if(['open','encore'].includes(r.state))nodes.status.textContent='Release announced • check official availability';
+    }
+    async function refreshCampaign(){
+      if(busy||document.hidden)return;busy=true;
+      try{var r=await fetch('/api/layla?campaign=1',{cache:'no-store',signal:AbortSignal.timeout(5000)});if(!r.ok)throw Error('Unavailable');apply(await r.json());}catch(_){restore();}finally{busy=false;}
+    }
+    refreshCampaign();refreshTimer=setInterval(refreshCampaign,120000);
+    document.addEventListener('visibilitychange',function(){if(!document.hidden){if(drop)paintClock();refreshCampaign();}});
+    window.addEventListener('pagehide',function(e){if(!e.persisted){clearInterval(refreshTimer);stopClock();}});
+  }
+
+  onReady(function(){initStudioCampaign();waitForGsap(function(){initOriginalLayering();if(!(navigator.connection&&navigator.connection.saveData)){initHero();initTheatres();initFeatureStage();}if(window.ScrollTrigger)setTimeout(function(){try{window.ScrollTrigger.refresh(true)}catch(e){}},180)})});
 })();
 </script>
 

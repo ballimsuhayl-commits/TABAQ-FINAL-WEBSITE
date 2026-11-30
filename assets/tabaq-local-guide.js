@@ -469,6 +469,47 @@ if(typeof module==="object"&&module.exports){module.exports=engine;return;}
 if(root.__TABAQ_LOCAL_GUIDE__)return;root.__TABAQ_LOCAL_GUIDE__=true;
 let shell,panel,messages,input,status,launcher,enableBtn,downloadNote,send,notice,session=null,preparing=false,busy=false,history=[],cloud=true,autoShown=false;
 /* REV239.10 — immediate, discreet first-visit greeting. */
+/* REV239.24 — one production identity. Existing renderer and deterministic tools are preserved.
+ * Required mode is durably selected by the website backend; a shared session never silently falls back
+ * to another AI. Before activation the existing production channel remains unchanged. */
+const SHARED_LAYLA_ENDPOINT="https://layla-tabaq-cloud.layla-tabaq-cloud.workers.dev/api/layla";
+const SHARED_LAYLA_KEY="tabaq.one-layla.session";
+const SHARED_LAYLA_ACTIVE="tabaq.one-layla.active";
+let sharedSession="",sharedRequired=false,sharedStateKnown=false,sharedBoot=null;
+try{sharedSession=sessionStorage.getItem(SHARED_LAYLA_KEY)||"";sharedRequired=sessionStorage.getItem(SHARED_LAYLA_ACTIVE)==="1";}catch(_){}
+function setSharedRequired(){sharedRequired=true;try{sessionStorage.setItem(SHARED_LAYLA_ACTIVE,"1");}catch(_){}}
+function validShared(j){return j?.service==="layla-tabaq-cloud"&&j?.tools_contract==="tabaq-tools-v1"&&/^3\.(?:[2-9]|[1-9]\d+)\.\d+$/.test(j.engine_version||"");}
+async function resolveShared(){
+ if(sharedRequired)return true;
+ if(sharedBoot)return sharedBoot;
+ sharedBoot=(async()=>{try{
+  const r=await fetch("/api/layla",{cache:"no-store",signal:AbortSignal.timeout(4000)});
+  if(!r.ok)throw Error("Website configuration unavailable");
+  const j=await r.json();sharedStateKnown=j.toolsContract==="tabaq-tools-v1";
+  if(j.sharedRequired===true){setSharedRequired();return true;}
+  // Worker readiness is also an owner-controlled activation switch.
+  const h=await fetch(SHARED_LAYLA_ENDPOINT,{cache:"no-store",credentials:"omit",signal:AbortSignal.timeout(3500)});
+  if(h.ok){const data=await h.json();if(validShared(data)&&data.enabled===true){setSharedRequired();return true;}}
+ }catch(_){}
+ return sharedRequired;
+ })();
+ try{return await sharedBoot;}finally{sharedBoot=null;}
+}
+async function resetShared(){
+ const id=sharedSession;sharedSession="";try{sessionStorage.removeItem(SHARED_LAYLA_KEY);}catch(_){}
+ if(!id)return true;
+ try{const r=await fetch(SHARED_LAYLA_ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({reset:true,session:id}),credentials:"omit",signal:AbortSignal.timeout(6000)});return r.ok;}catch(_){return false;}
+}
+async function sharedAsk(question){
+ const r=await fetch(SHARED_LAYLA_ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json"},credentials:"omit",cache:"no-store",body:JSON.stringify({message:question,session:sharedSession,page:currentProduct}),signal:AbortSignal.timeout(60000)});
+ if(r.status===410){sharedSession="";try{sessionStorage.removeItem(SHARED_LAYLA_KEY);}catch(_){}return {reply:"That conversation has expired. Please send your question again.",locked:true,mode:"shared"};}
+ if(!r.ok)throw Error("Shared Layla HTTP "+r.status);
+ const j=await r.json();
+ if(j.tools_contract!=="tabaq-tools-v1"||!/^3\.(?:[2-9]|[1-9]\d+)\.\d+$/.test(j.engine_version||"")||typeof j.reply!=="string"||!j.reply.trim()||!/^[a-f0-9]{64}$/.test(j.session||""))throw Error("Unverified shared Layla response");
+ sharedSession=j.session;try{sessionStorage.setItem(SHARED_LAYLA_KEY,sharedSession);}catch(_){}
+ // Render only the existing typed, validated actions. No generated HTML or arbitrary URL.
+ return {...j,mode:"shared"};
+}
 const WELCOME="Hey, I’m Layla. How can I help you?";
 const SESSION_KEY="tabaq_layla_session_v2";
 const currentProduct=productContext(location.pathname);
@@ -630,19 +671,22 @@ function compactMobile(){return matchMedia("(max-width: 700px), (pointer: coarse
 function syncLaylaViewport(){const v=window.visualViewport;if(!v||!shell)return;const inset=Math.max(0,window.innerHeight-v.height-v.offsetTop);shell.style.setProperty("--layla-vh",v.height+"px");shell.style.setProperty("--layla-keyboard",inset+"px");}
 function open(focus=true){syncLaylaViewport();shell.classList.add("is-open");avatarPlace(headSlot,"greet");launcher.setAttribute("aria-expanded","true");autoShown=true;try{sessionStorage.setItem("layla_welcomed","1");}catch(_){}if(focus&&!compactMobile())input.focus({preventScroll:true});if(!cloud)prepareLocal(false);saveVisit();}
 function close(){shell.classList.remove("is-open");launcher.setAttribute("aria-expanded","false");avatarPlace(welcomeSlot,"idle");saveVisit();}
-async function prepareLocal(activated){if(session||preparing||!root.LanguageModel)return;preparing=true;try{const opt={expectedInputs:[{type:"text",languages:["en"]}],expectedOutputs:[{type:"text",languages:["en"]}]};const avail=await root.LanguageModel.availability(opt);if(avail==="unavailable")return;if(avail!=="available"&&!activated){enableBtn.classList.add("is-visible");downloadNote.classList.add("is-visible");return;}if(!cloud)state("Starting on-device AI","is-download");session=await root.LanguageModel.create({...opt,initialPrompts:[{role:"system",content:SYSTEM+"\n"+SALES_POLICY+"\n"+MASTER_POLICY+"\n"+LAYLA_VOICE+"\n"+CULTURAL_POLICY+"\nNo current price, stock, verified claims, or application specifications are available to the on-device model. For those, use the official website and deterministic answers."}],monitor(m){m.addEventListener("downloadprogress",e=>{downloadNote.textContent="Downloading browser AI · "+Math.round((Number(e.loaded)||0)*100)+"%";});}});enableBtn.classList.remove("is-visible");downloadNote.classList.remove("is-visible");if(!cloud)state("On-device AI","is-ai");}catch(_){session=null;}finally{preparing=false;}}
+async function prepareLocal(activated){if(sharedRequired||await resolveShared()||session||preparing||!root.LanguageModel)return;preparing=true;try{const opt={expectedInputs:[{type:"text",languages:["en"]}],expectedOutputs:[{type:"text",languages:["en"]}]};const avail=await root.LanguageModel.availability(opt);if(avail==="unavailable")return;if(avail!=="available"&&!activated){enableBtn.classList.add("is-visible");downloadNote.classList.add("is-visible");return;}if(!cloud)state("Starting on-device AI","is-download");session=await root.LanguageModel.create({...opt,initialPrompts:[{role:"system",content:SYSTEM+"\n"+SALES_POLICY+"\n"+MASTER_POLICY+"\n"+LAYLA_VOICE+"\n"+CULTURAL_POLICY+"\nNo current price, stock, verified claims, or application specifications are available to the on-device model. For those, use the official website and deterministic answers."}],monitor(m){m.addEventListener("downloadprogress",e=>{downloadNote.textContent="Downloading browser AI · "+Math.round((Number(e.loaded)||0)*100)+"%";});}});enableBtn.classList.remove("is-visible");downloadNote.classList.remove("is-visible");if(!cloud)state("On-device AI","is-ai");}catch(_){session=null;}finally{preparing=false;}}
 async function ask(question){
  if(busy)return;question=question.trim().slice(0,1000);if(!question)return;
  busy=true;clearTimeout(typingTimer);typingTimer=0;playCue("think");send.disabled=true;input.disabled=true;const past=cleanHistory(history),sensitive=masterSensitive(question);bubble(question,"user",!sensitive);if(!sensitive)history.push({role:"user",content:question});
  saveVisit();const pending=bubble("Let me think…","bot",false);let result=null,mode="library";
  try{
- if(sensitive){result=masterAnswer(question,past,currentProduct);mode="library";}else if(/^(end tour|stop tour|stop the tour|end the tour)$/.test(cleanQuery(question))){result={reply:"Of course. Enjoy exploring at your own pace.",locked:true};}else if(tourRequest(question)&&!NO_SALE.test(cleanQuery(question))){result={reply:"I’d love to show you around. Five little stops, at your pace — shall we start with the layering system?",tour:true,locked:true};}else{
+ if(sensitive){result=masterAnswer(question,past,currentProduct);mode="library";if(result.reset&&await resolveShared()){const cleared=await resetShared();result.reply=cleared?"I've cleared this conversation from your browser and Layla's shared web session.":"I've cleared your browser conversation. I couldn't confirm deletion of the shared session; please use our privacy contact.";}}else if(/^(end tour|stop tour|stop the tour|end the tour)$/.test(cleanQuery(question))){result={reply:"Of course. Enjoy exploring at your own pace.",locked:true};}else if(tourRequest(question)&&!NO_SALE.test(cleanQuery(question))){result={reply:"I’d love to show you around. Five little stops, at your pace — shall we start with the layering system?",tour:true,locked:true};}else{
+ if(await resolveShared()){
+ result=await sharedAsk(question);mode="shared";cloud=true;
+ }else{
  const r=await fetch("/api/layla",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:question,history:past,page:currentProduct}),signal:AbortSignal.timeout(13000)});
- if(r.ok){const j=await r.json();if(typeof j.reply==="string"&&j.reply.trim()){result=j;mode=j.mode||"library";if(mode==="cloud")cloud=true;}}}
- }catch(_){}
- if((!result||mode==="library")&&session&&!sensitive&&!result?.locked&&!masterPreflight(question,past,currentProduct)&&!["browse","purchase","objection"].includes(salesProfile(question,past,currentProduct).stage)){try{const notes=retrieve(question,6).filter(x=>x[0]!=="TABAQ").map(x=>x[2]).join("\n");const reply=await session.prompt("Relevant knowledge: "+notes+"\nRecent conversation: "+JSON.stringify(past)+"\nCustomer question: "+question+"\nCurrent product: "+(PRODUCT[currentProduct]?.name||"None")+"\nStated shopping context: "+JSON.stringify(salesProfile(question,past,currentProduct)),{signal:AbortSignal.timeout(2500)});if(reply&&reply.trim()){result={reply};mode="device";}}catch(_){session=null;}}
- if(!result)result=masterAnswer(question,past,currentProduct);
- pending.textContent=result.exact===true?String(result.reply).slice(0,1000):safeCustomerReply(result.reply,question,masterAnswer(question,past,currentProduct).reply);quietChips=!!(sensitive||result.reset||["support","whatsapp","returns","privacy","terms"].includes(result.link)||NO_SALE.test(cleanQuery(question)));if(result.reset){history=[];transcript=[];dropInvited=false;tourIndex=-1;try{session?.destroy?.();}catch(_){}session=null;messages.replaceChildren(pending);try{sessionStorage.removeItem(SESSION_KEY);}catch(_){}}if(!sensitive&&!result.reset){history.push({role:"assistant",content:pending.textContent});history=cleanHistory(history);const item={role:"bot",text:pending.textContent,...(result.action==="purchase"?{action:"purchase"}:{}),...(MASTER_LINKS[result.link]?{link:result.link}:{}),...(result.portrait?{portrait:result.portrait}:{}),...(result.dropAccess?{dropAccess:true}:{}),...(Array.isArray(result.alternatives)?{alternatives:result.alternatives.filter(id=>PRODUCT[id]).slice(0,2)}:{})};transcript.push(item);pending._laylaRecord=item;}
+ if(r.ok){const j=await r.json();if(typeof j.reply==="string"&&j.reply.trim()){result=j;mode=j.mode||"library";if(mode==="cloud")cloud=true;}}}}
+ }catch(_){if(sharedRequired)result={reply:"I can’t reach my fragrance engine at the moment. Please try again shortly, or use our WhatsApp contact.",link:"whatsapp",locked:true,mode:"shared"};}
+ if(!sharedRequired&&(!result||mode==="library")&&session&&!sensitive&&!result?.locked&&!masterPreflight(question,past,currentProduct)&&!["browse","purchase","objection"].includes(salesProfile(question,past,currentProduct).stage)){try{const notes=retrieve(question,6).filter(x=>x[0]!=="TABAQ").map(x=>x[2]).join("\n");const reply=await session.prompt("Relevant knowledge: "+notes+"\nRecent conversation: "+JSON.stringify(past)+"\nCustomer question: "+question+"\nCurrent product: "+(PRODUCT[currentProduct]?.name||"None")+"\nStated shopping context: "+JSON.stringify(salesProfile(question,past,currentProduct)),{signal:AbortSignal.timeout(2500)});if(reply&&reply.trim()){result={reply};mode="device";}}catch(_){session=null;}}
+ if(!result)result=sharedRequired?{reply:"I’m temporarily unavailable. Please try again shortly.",link:"whatsapp",locked:true}:masterAnswer(question,past,currentProduct);
+ pending.textContent=result.exact===true?String(result.reply).slice(0,1000):safeCustomerReply(result.reply,question,sharedRequired?"I’m temporarily unable to answer that accurately.":masterAnswer(question,past,currentProduct).reply);quietChips=!!(sensitive||result.reset||["support","whatsapp","returns","privacy","terms"].includes(result.link)||NO_SALE.test(cleanQuery(question)));if(result.reset){if(sharedRequired&&sharedSession)await resetShared();history=[];transcript=[];dropInvited=false;tourIndex=-1;try{session?.destroy?.();}catch(_){}session=null;messages.replaceChildren(pending);try{sessionStorage.removeItem(SESSION_KEY);}catch(_){}}if(!sensitive&&!result.reset){history.push({role:"assistant",content:pending.textContent});history=cleanHistory(history);const item={role:"bot",text:pending.textContent,...(result.action==="purchase"?{action:"purchase"}:{}),...(MASTER_LINKS[result.link]?{link:result.link}:{}),...(result.portrait?{portrait:result.portrait}:{}),...(result.dropAccess?{dropAccess:true}:{}),...(Array.isArray(result.alternatives)?{alternatives:result.alternatives.filter(id=>PRODUCT[id]).slice(0,2)}:{})};transcript.push(item);pending._laylaRecord=item;}
  if(result.tour){tourIndex=-1;tourControls(pending);}else if(quietChips||/\b(end tour|stop tour|stop the tour)\b/.test(cleanQuery(question))){tourIndex=-1;messages.querySelectorAll(".layla-tour-controls").forEach(n=>n.remove());}
  if(result.kit)kitLink(pending,result.kit);
  if(Array.isArray(result.alternatives))for(const id of result.alternatives.slice(0,2))if(PRODUCT[id]&&id!==result.kit)kitLink(pending,id);
@@ -683,7 +727,7 @@ function build(){
  if(!shell.classList.contains("is-open")){let seen=false;try{seen=sessionStorage.getItem("layla_welcomed")==="1";sessionStorage.setItem("layla_welcomed","1");}catch(_){}avatarPlace(welcomeSlot,seen?"idle":"welcome");}
  fetch("/api/waitlist",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{dropReady=j?.available===true;}).catch(()=>{});
  document.addEventListener("click",e=>{if(e.target.closest("[data-layla-portrait]")){e.preventDefault();open(false);ask("Create my scent portrait");}});
- fetch("/api/layla",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{if(j&&j.cloudConfigured)state("Here to help");else cloud=false;}).catch(()=>{cloud=false;});
+ resolveShared().then(active=>{if(active){cloud=true;try{session?.destroy?.();}catch(_){}session=null;state("Here to help");}else fetch("/api/layla",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{if(j&&j.cloudConfigured)state("Here to help");else cloud=false;}).catch(()=>{cloud=false;});});
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",build,{once:true});else build();
 })(typeof window==="undefined"?globalThis:window);

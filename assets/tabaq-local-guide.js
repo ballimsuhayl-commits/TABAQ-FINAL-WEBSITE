@@ -728,7 +728,7 @@ function build(){
  // REV239.20 — permanent entry point; ambient motion continues after the greeting.
  if(!shell.classList.contains("is-open")){let seen=false;try{seen=sessionStorage.getItem("layla_welcomed")==="1";sessionStorage.setItem("layla_welcomed","1");}catch(_){}avatarPlace(welcomeSlot,seen?"idle":"welcome");}
  fetch("/api/waitlist",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{dropReady=j?.available===true;}).catch(()=>{});
- document.addEventListener("click",e=>{if(e.target.closest("[data-layla-portrait]")){e.preventDefault();open(false);ask("Create my scent portrait");}});
+ document.addEventListener("click",e=>{if(e.target.closest("[data-layla-portrait]")){e.preventDefault();open(false);ask("Create my scent portrait");return;}const action=e.target.closest("[data-layla-question]");if(action){e.preventDefault();const q=(action.getAttribute("data-layla-question")||"").trim().slice(0,1000);if(!q)return;open(false);if(!busy){input.value=q;if(!compactMobile())input.focus({preventScroll:true});} }});
  resolveShared().then(active=>{if(active){cloud=true;try{session?.destroy?.();}catch(_){}session=null;state("Here to help");}else fetch("/api/layla",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{if(j&&j.cloudConfigured)state("Here to help");else cloud=false;}).catch(()=>{cloud=false;});});
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",build,{once:true});else build();

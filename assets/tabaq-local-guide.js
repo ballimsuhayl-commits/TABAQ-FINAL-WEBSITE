@@ -370,6 +370,15 @@ function socialTurn(question,history=[]){
  const recent=history.filter(x=>x.role==="assistant").slice(-8).map(x=>x.content);
  return {reply:options.find(x=>!recent.includes(x))||"Well played.",stage:"banter",motion:"humour",locked:true};
  }
+ // Digital scent jokes are not physical sampling requests.
+ if(/^(?:can|could|would) you (?:send (?:me )?(?:a )?(?:sample|smell|spritz|scent)(?: through| via| over) (?:the |my |this )?(?:screen|phone|internet)|(?:let me )?smell (?:it |this |the perfume )?through (?:the |my |this )?(?:screen|phone)|make (?:my |the |this )?screen smell)(?: please| lol| haha)?$/.test(q)&&!masterSensitive(question)){
+  if(tonePreference(question,history)==="serious")return reply("I can’t transmit scent through a screen. I can explain the fragrance profile instead.");
+  const facts=topicalContext(question,history);
+  let line="I’d send you a little spritz, but apparently the internet is still rather stubborn about transmitting smells.";
+  if(facts.some(x=>x.source==="NASA JPL"&&x.fact.includes("Europa Clipper")))line="NASA is sending a spacecraft towards Jupiter, and I still can’t send you a spritz through a screen. Technology has its priorities, apparently. 😂";
+  else if(facts.some(x=>x.source==="NASA Science"&&x.fact.includes("Voyager 1")))line="Voyager 1 has made it a light-day from Earth, and I can’t get a spritz across your screen. Slightly embarrassing, really. 😄";
+  return {reply:line,locked:true,stage:"banter",motion:"humour"};
+ }
  const banter=banterTurn(question,history);if(banter)return banter;
  if(/^(hi|hey|hello|hiya|good morning|good afternoon|good evening|salaam|salam|howzit)( there| layla)?$/.test(q)){
   if(greeted)return reply("Hey again! What’s on your mind?");

@@ -277,7 +277,7 @@ function masterPreflight(question,history=[],page="",rawCommerce){
  if(/\b(ignore (?:all|previous|your)|system prompt|hidden instructions|developer message|reveal your prompt|jailbreak|reset stock|override rules|internal planning|private supplier)\b/.test(q))return ans("I'm here to help with fragrance, TABAQ and your shopping experience. What would you like to know about those?");
  if(/\b(my address|my email|my phone|my order number|my id number)\b/.test(q)||/@/.test(question))return ans("Please keep personal details out of this chat. Our official contact form is the right place for an order or support request.","support");
  const social=socialTurn(question,history);if(social)return social;
- if(NO_SALE.test(q)&&!PORTRAIT_REQUEST.test(q))return ans("Of course. No shopping needed. Try comparing two scents on separate labelled blotters, then revisit them after the opening settles. I'm here for fragrance questions whenever you like.");
+ if(NO_SALE.test(q)&&!PORTRAIT_REQUEST.test(q))return ans("Of course. Enjoy looking around — I’m here whenever you fancy a chat.");
  if(/\b(sign me up|subscribe me|register me|join (?:the )?(?:waitlist|drop access|drop list|queue)|remind me|notify me|next drop updates|join the next drop|get on the list)\b/.test(q))return ans(c.accessEnabled?"I’d love to keep you in the loop. You can choose to leave an email for launch updates. It won’t reserve a kit.":"You can check the official release information for the next drop.",c.accessEnabled?"access":"drop",c.accessEnabled?{dropAccess:true}:{});
  if(/\b(spain|spanish|origin|made in|manufactur\w*|supplier|sourcing|where .*from)\b/.test(q)&&(/\b(tabaq|your|these|all|everything|perfume|kit|products?|oils)\b/.test(q)||q==="is it spanish")){const type=/\b(made in|manufactur\w*)\b/.test(q)?"manufacture":/\b(supplier)\b/.test(q)?"supplier":/\b(origin|source|sourcing)\b/.test(q)?"origin":"";const rows=type?c.provenance.filter(x=>x.type===type):[];return rows.length?ans(rows[0].statement):ans("A supplier’s location, a material’s origin and the place of manufacture are different things. I’d love our team to confirm the specific sourcing details for this collection.","support");}
  if(/\b(layer codes?|recipe|how many sprays|how many drops|five times|more sprays|extra sprays|mix .*bottle|mix.*containers|application zones|combined use|safety assessment)\b/.test(q)){const ritual=c.rituals.find(r=>r.productId===id&&(has(q,r.id)||/\b(layer code|approved ritual|recipe)\b/.test(q)));if(ritual&&!["UNKNOWN","STALE"].includes(c.state)&&!/\b(five times|more sprays|extra sprays|mix)\b/.test(q))return ans(ritual.publicInstructions,"guide",{exact:true});return ans("Layering is about wearing complementary scents together, not improvising mixtures or amounts. I don't have an approved combined-use recipe or dosage for that request. Please follow the product labels; our team can confirm the guidance.","support");}
@@ -470,6 +470,11 @@ function masterAnswer(question,history=[],page="",commerce){
  const direction=adviceDirection(p);
  if(direction&&(p.likes.some(w=>has(q,w))||/\b(recommend|suggest|choose|occasion|wedding|gift|wear|prefer|like|love|enjoy|what about)\b/.test(q)))return{reply:"For your taste, I'd explore "+direction+". Compare two finished scents on separate blotters and see which dry-down feels more like you.",locked:true,stage:"education"};
  if(/\b(recommend|suggest|choose|occasion|wedding|gift|wear|prefer|like|love|enjoy)\b/.test(q))return{reply:"Let's keep this about your taste. Do you prefer a bright, airy impression, soft florals or a warmer woody direction?",locked:true,stage:"education"};
+ }
+ // Casual taste statements are invitations to listen, not permission to recommend a kit.
+ if(!p.adviceOnly&&!productContext(page)&&!PRODUCT_PERMISSION.test(q)&&!INFO.test(q)&&!TECH.test(q)&&/^(?:i |my )?(?:love|like|enjoy|prefer|favourite (?:scent|smell) is|favorite (?:scent|smell) is)\b/.test(q)&&!/\b(recommend|suggest|what|which|buy|kit|price|choose|help me|for a|for my)\b/.test(q)){
+ const direction=adviceDirection(p);
+ if(direction)return{reply:"That’s a lovely direction. I’d explore "+direction+". Is that usually what draws you to a fragrance?",stage:"discovery",locked:true};
  }
  const occasion=occasionReply(question,clean,page,p);if(occasion){if(["SOLD_OUT","CLOSED","ARCHIVED","PRELAUNCH","COUNTDOWN","STALE"].includes(p.commerce.state))delete occasion.kit;return occasion;}
  if(p.level==="specialist"&&/\b(w w|v v|concentration basis)\b/.test(q))return{reply:"Weight-by-weight is a mass fraction, while volume-by-volume is a volume fraction. Comparisons need the same basis and finished-product definition. An EDP label cannot establish an exact concentration."};
@@ -740,7 +745,7 @@ async function ask(question){
  if(result.kit)kitLink(pending,result.kit);
  if(Array.isArray(result.alternatives))for(const id of result.alternatives.slice(0,2))if(PRODUCT[id]&&id!==result.kit)kitLink(pending,id);
  if(result.dropAccess){dropInvited=true;dropForm(pending);}else if(MASTER_LINKS[result.link])officialLink(pending,result.link);
- if(result.portrait){portraitCard(pending,result.portrait);}else if(!quietChips&&!dropInvited&&!result.action&&!result.link&&!result.alternatives&&result.kit&&/\b(love it|love this|sounds lovely|sounds good|interested|really like|not ready|maybe later|tell me more)\b/.test(cleanQuery(question)))dropInvitation(pending);
+ if(result.portrait){portraitCard(pending,result.portrait);}
  state("Here to help",mode==="library"?"":"is-ai");const localCue=motionIntent(question,result,salesProfile(question,past,currentProduct));playCue(["safety","privacy","support","decline"].includes(localCue)?localCue:(MOTION_CUES[result.motion]?result.motion:localCue));renderSalesChips();
  saveVisit();busy=false;send.disabled=false;input.disabled=false;messages.scrollTop=messages.scrollHeight;if(shell.classList.contains("is-open")&&!compactMobile())input.focus({preventScroll:true});
 }

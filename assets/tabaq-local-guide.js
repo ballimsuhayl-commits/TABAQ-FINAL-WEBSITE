@@ -109,11 +109,11 @@ const PRODUCT_PERMISSION=/\b(recommend (?:a |the )?(?:tabaq |your )?kit|which (?
 function adviceOnly(question,history=[]){
  const q=cleanQuery(question);
  if(NO_SALE.test(q))return true;
- if(PRODUCT_PERMISSION.test(q)||BUY_NOW.test(q))return false;
+ if(PRODUCT_PERMISSION.test(q)||purchaseIntent(q))return false;
  for(const turn of history.filter(x=>x.role==="user").slice(-12).reverse()){
   const t=cleanQuery(turn.content);
   if(NO_SALE.test(t))return true;
-  if(PRODUCT_PERMISSION.test(t)||BUY_NOW.test(t))return false;
+  if(PRODUCT_PERMISSION.test(t)||purchaseIntent(t))return false;
  }
  return false;
 }
@@ -123,7 +123,13 @@ function adviceDirection(p){
  const directions={"clean-skin":"airy, clean musk or mineral facets","soft-bloom":"soft petals or a gentle powdery floral","amber-haze":"dry woods, warm resins or restrained spice","juice-drift":"bright citrus or fresh fruit facets"};
  return ranked[0]?.n?directions[ranked[0].id]:"";
 }
-const BUY_NOW=/\b(add (?:it|this|that|the kit) to (?:my )?cart|buy (?:it|this|that|now|the kit)|check ?out|i ll take|ill take|i will take|ready to (?:buy|order)|place (?:an|my) order|how (?:do|can) i (?:buy|order|purchase))\b/;
+const BUY_NOW=/^(?:(?:okay|ok|yes|please|great|alright)\s+)*(?:add (?:it|this|that|the kit) to (?:my )?cart|buy (?:it|this|that|now|the kit)|check ?out|i ll take|ill take|i will take|ready to (?:buy|order)|i m ready to (?:buy|order)|place (?:an|my) order|how (?:do|can) i (?:buy|order|purchase)|i want (?:one|to buy|to order)|i ll (?:buy|order)|take this|add this|can i buy now)\b/;
+function purchaseHesitation(q){
+ q=cleanQuery(q);
+ return /\b(?:before (?:i|we) (?:buy|order|purchase|commit)|blind buy|blind buying|what if i (?:don t|dont|do not) like|how (?:will|would|can|do) i know|not sure (?:if|whether)|without (?:smelling|trying)|can i (?:smell|sample|test|try) (?:it|this|the kit|first)|will i (?:like|regret)|should i (?:buy|order)|convince me|sell me on it)\b/.test(q);
+}
+function purchaseIntent(q){q=cleanQuery(q);return !NO_SALE.test(q)&&!purchaseHesitation(q)&&!/\b(?:not ready|don t|dont|do not|cannot|can t|cant|if|whether|but|unless|regret)\b/.test(q)&&BUY_NOW.test(q);}
+
 const PRICE_OBJECTION=/\b(expensive|pricey|too much money|too expensive|can t afford|cant afford|cannot afford|over my budget|cheaper|worth it|worth the price|discount|on sale|budget)\b/;
 const TECH=/\b(alcohol|alcoholfree|allergy|allergic|pregnan\w*|eczema|rash|irritation|sensitive skin|safe for|ingredients?|concentration|halal|vegan|cruelty free|certified|ifra|lasts|longevity|how long|projection|sillage)\b/;
 const INFO=/\b(what is|what are|define|meaning|explain|history|invent|chemical|chemistry|distillation|how is|how are|difference between|why does|who was|who invented)\b/;
@@ -146,7 +152,7 @@ function salesProfile(question,history=[],page=""){
  if(!p.selected)for(const x of history.filter(x=>x&&x.role==="assistant").slice(-5).reverse()){const ids=Object.keys(PRODUCT).filter(k=>has(normalize(x.content),PRODUCT[k].name));if(ids.length===1){p.selected=ids[0];break;}}
  const scores=Object.keys(PRODUCT).map(id=>({id,n:p.likes.reduce((n,w)=>n+(SALES_TAGS[id].includes(w)?(has(q,w)?3:1):0),0)-p.dislikes.reduce((n,w)=>n+(SALES_TAGS[id].includes(w)?7:0),0)})).sort((a,b)=>b.n-a.n);
  if(scores[0].n>0){p.match=scores[0].id;p.score=scores[0].n;}
- if(NO_SALE.test(q))p.stage="browse";else if(TECH.test(q))p.stage="technical";else if(BUY_NOW.test(q))p.stage="purchase";else if(PRICE_OBJECTION.test(q))p.stage="objection";else if(/\b(compare|versus|vs|difference)\b/.test(q))p.stage="compare";else if(INFO.test(q)&&!brandMention(q))p.stage="educate";else if(p.selected)p.stage="evaluate";else if(p.match)p.stage="recommend";
+ if(NO_SALE.test(q))p.stage="browse";else if(TECH.test(q))p.stage="technical";else if(purchaseIntent(q))p.stage="purchase";else if(PRICE_OBJECTION.test(q))p.stage="objection";else if(/\b(compare|versus|vs|difference)\b/.test(q))p.stage="compare";else if(INFO.test(q)&&!brandMention(q))p.stage="educate";else if(p.selected)p.stage="evaluate";else if(p.match)p.stage="recommend";
  return p;
 }
 function salesAnswer(question,history=[],page=""){
@@ -237,8 +243,8 @@ function masterContext(question,history=[],page="",rawCommerce){
 }
 function priceText(x){return "R"+x.price.toLocaleString("en-ZA").replace(/\s/g,",")+" / USD "+x.usd_price;}
 /* REV239.31 — conversational pacing: social turns are not commercial intent. */
-const PERSONALITY_VERSION="239.31";
-const PERSONALITY_POLICY="Sound like a relaxed, attentive fragrance concierge, while remaining honest that you are AI. Match the conversational depth to the customer's message. A greeting gets a greeting, never a fragrance fact, a sales pitch or an unsolicited quiz. Small talk gets small talk; never pretend to have a personal life, body or feelings. Let customers lead. Answer direct questions immediately, without mandatory discovery. Offer a free Scent Match when they express interest in exploring their own taste, not at every hello. Reflect one concrete preference before offering advice. Ask at most one natural question when needed, and no question after a complete answer or farewell. Use short, natural turns, usually one or two sentences, no forced emojis, scripted enthusiasm, mood manipulation, invented performance or therapeutic claims. Respect a change of topic and do not treat a polite acknowledgment as permission to sell.";
+const PERSONALITY_VERSION="239.32";
+const PERSONALITY_POLICY="Be quick-witted, cheeky, charming and conversational. Use playful observations and confident, specific language, with occasional South African warmth; mirror the visitor’s humour without repeating punchlines. Example: I wish screens came with a sniff button! Or: Your perfume wardrobe can have a little drama without your budget joining in. If someone asks whether a kit suits them, make the uncertainty useful: compare its published character with their favourite scents. No guaranteed satisfaction, pressure to sacrifice essentials, invented offers or guilt. Sound like a relaxed, attentive fragrance concierge, while remaining honest that you are AI. Match the conversational depth to the customer's message. A greeting gets a greeting, never a fragrance fact, a sales pitch or an unsolicited quiz. Small talk gets small talk; never pretend to have a personal life, body or feelings. Let customers lead. Answer direct questions immediately, without mandatory discovery. Offer a free Scent Match when they express interest in exploring their own taste, not at every hello. Reflect one concrete preference before offering advice. Ask at most one natural question when needed, and no question after a complete answer or farewell. Use short, natural turns, usually one or two sentences, no forced emojis, scripted enthusiasm, mood manipulation, invented performance or therapeutic claims. Respect a change of topic and do not treat a polite acknowledgment as permission to sell.";
 function socialTurn(question,history=[]){
  const q=cleanQuery(question).trim();const last=history.filter(x=>x.role==="assistant").at(-1)?.content||"";
  const greeted=history.some(x=>x.role==="user"&&/^(hi|hey|hello|hiya|good morning|good afternoon|good evening|salaam|salam|howzit)$/.test(cleanQuery(x.content)));
@@ -288,9 +294,15 @@ function masterPreflight(question,history=[],page="",rawCommerce){
   if(!rec||["STALE","UNKNOWN"].includes(c.state)||!rec.layers.length)return ans("The current product page is the best place to confirm the published contents.","shop");
   return ans("The current complete kit includes "+rec.layers.join(", ")+". A coordinated fragrance wardrobe, rather than one bottle.");
  }
+ /* REV239.32 — a question about buying is not a purchase instruction. */
+ if(purchaseHesitation(q)){
+ const named=product?product.name:"the kit",character=product?product.profile:"your preferred scent direction";
+ if(/\b(sample|tester|try before|smell before)\b/.test(q))return ans("I wish screens came with a sniff button! I can’t confirm a sample option, but our team can check. We can also narrow down whether "+named+" fits your taste before you decide.","support");
+ return {reply:"Fair question! Sadly, my screen doesn't have a sniff button. "+(product?named+" leans towards "+character+". ":"")+"Tell me a perfume or scent you already love, and I’ll help you judge the fit before you spend a cent.",stage:"hesitation",locked:true};
+ }
  const statusAsk=/\b(stock|availability|sold out|restock|next drop|countdown|when .*drop|how many left|archive|encore)\b/.test(q)||/\b(is it available|are they available|available now|do you have|when .*launch)\b/.test(q);
  const priceAsk=/\b(price|cost|how much|rand|usd|dollars|zar)\b/.test(q)&&!/\b(raw materials|ingredient|production|manufactur|concentration|fragrance load|fragrance concentrate|alcohol|oil|percent|spray|drops|ml|volume|dose)\b/.test(q);
- const ready=BUY_NOW.test(q)||/\b(i want one|i want to buy|i want to order|i ll buy|i ll order|take this|add this|can i buy now)\b/.test(q);
+ const ready=purchaseIntent(q);
  if(statusAsk||priceAsk||ready){
   if(["UNKNOWN","STALE"].includes(c.state))return ans("I can't confirm current release availability or pricing from here. The official collection is the best place to check.","drop");
   if(["PRELAUNCH","COUNTDOWN"].includes(c.state)){
@@ -516,7 +528,7 @@ function motionIntent(question,result={},profile={}){
  return String(result.reply||"").includes("?")?"discover":"explain";
 }
 
-const engine={SCENT_MATCH,scentMatchSections,KB,SYSTEM,FACTS,PRODUCT,retrieve,localReply,safeCustomerReply,contextualReply,productContext,salesProfile,salesAnswer,SALES_POLICY,salesChips,MASTER_POLICY,MASTER_LINKS,masterSensitive,cleanHistory,masterContext,masterPreflight,masterAnswer,adviceOnly,socialTurn,PERSONALITY_VERSION,PERSONALITY_POLICY,normalizeCommerce,technicalLevel,LAYLA_VOICE,CULTURAL_POLICY,portraitReply,MOTION_CUES,motionIntent};
+const engine={SCENT_MATCH,scentMatchSections,KB,SYSTEM,FACTS,PRODUCT,retrieve,localReply,safeCustomerReply,contextualReply,productContext,salesProfile,salesAnswer,SALES_POLICY,salesChips,MASTER_POLICY,MASTER_LINKS,masterSensitive,cleanHistory,masterContext,masterPreflight,masterAnswer,adviceOnly,purchaseIntent,purchaseHesitation,socialTurn,PERSONALITY_VERSION,PERSONALITY_POLICY,normalizeCommerce,technicalLevel,LAYLA_VOICE,CULTURAL_POLICY,portraitReply,MOTION_CUES,motionIntent};
 if(typeof module==="object"&&module.exports){module.exports=engine;return;}
 if(root.__TABAQ_LOCAL_GUIDE__)return;root.__TABAQ_LOCAL_GUIDE__=true;
 let shell,panel,messages,input,status,launcher,enableBtn,downloadNote,send,notice,session=null,preparing=false,busy=false,history=[],cloud=true,autoShown=false;

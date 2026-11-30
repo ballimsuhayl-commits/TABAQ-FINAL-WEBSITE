@@ -53,10 +53,31 @@ function groundReply(reply,question,fallback,plan){
 async function handle(req,res){
  const token=auth(req);
  if(req.method==='GET'){
+  // REV239.25 — public dashboard content feed; no AI or commerce mutation.
+  if(new URL(req.url||'/api/layla','https://www.houseoftabaq.com').searchParams.get('campaign')==='1'){
+   try{
+    const upstream=await fetch('https://layla-tabaq-cloud.layla-tabaq-cloud.workers.dev/api/public/campaign',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(3500)});
+    if(!upstream.ok)throw Error('Unavailable');
+    const j=await upstream.json();
+    if(j.contract!=='tabaq-studio-v1'||!Number.isSafeInteger(j.revision)||j.revision<0)throw Error('Contract mismatch');
+    const safeText=(v,max)=>typeof v==='string'&&v.trim()&&v.length<=max&&!/[<>]/.test(v);
+    const c=j.copy;let copy=null,drop=null;
+    if(c!==null){
+     if(!c||!safeText(c.kicker,36)||!safeText(c.headline,74)||!safeText(c.body,340)||!safeText(c.cta,32))throw Error('Invalid public content');
+     copy={kicker:c.kicker,headline:c.headline,body:c.body,cta:c.cta};
+     const d=j.drop,now=Date.now();
+     if(d&&['signal','reveal','countdown','open','closed','sold_out','archive','encore'].includes(d.state)&&safeText(d.name,100)&&Number.isFinite(Date.parse(d.validUntil))&&Date.parse(d.validUntil)>now){
+      const launch=d.state==='countdown'&&Date.parse(d.launchAt)>now?d.launchAt:null;
+      if(d.state!=='countdown'||launch)drop={state:d.state,name:d.name,launchAt:launch,validUntil:d.validUntil};
+     }
+    }
+    return response(res,200,{websiteRevision:'239.25',contract:'tabaq-studio-v1',revision:j.revision,publishedAt:typeof j.publishedAt==='string'?j.publishedAt:null,copy,drop});
+   }catch(_){return response(res,503,{websiteRevision:'239.25',contract:'tabaq-studio-v1',error:'Campaign feed unavailable; use original website copy.'});}
+  }
   const c=commerceRecord();
   const toolCheck=new URL(req.url||'/api/layla','https://www.houseoftabaq.com').searchParams.get('tools')==='1';
   if(toolCheck)return response(res,200,{contract:ONE_LAYLA_TOOLS,commerce:{state:c.state,verifiedDrop:c.verifiedDrop===true,launchAt:c.launchAt||null,products:c.products.map(p=>({id:p.id,name:PRODUCT[p.id]?.name||p.id,price:p.price,usd_price:p.usd_price,layers:p.layers,active:p.active,available:c.verifiedDrop===true&&p.available===true}))}});
-  return response(res,200,{ok:true,concierge:'Layla',revision:'239.24',toolsContract:ONE_LAYLA_TOOLS,sharedRequired:process.env.LAYLA_SHARED_ENGINE==='1',groqConfigured:!!process.env.GROQ_API_KEY,cloudConfigured:!!token||!!process.env.GROQ_API_KEY,freeModels:MODELS,knowledgeEntries:KB.length,masterReferenceSections:REF_CHUNKS.length,commerceMode:commerceRecord().state,paidFallback:false,groqModels:GROQ_MODELS,groqStatus,gatewayStatus});}
+  return response(res,200,{ok:true,concierge:'Layla',revision:'239.25',toolsContract:ONE_LAYLA_TOOLS,sharedRequired:process.env.LAYLA_SHARED_ENGINE==='1',groqConfigured:!!process.env.GROQ_API_KEY,cloudConfigured:!!token||!!process.env.GROQ_API_KEY,freeModels:MODELS,knowledgeEntries:KB.length,masterReferenceSections:REF_CHUNKS.length,commerceMode:commerceRecord().state,paidFallback:false,groqModels:GROQ_MODELS,groqStatus,gatewayStatus});}
  if(req.method!=='POST')return response(res,405,{error:'method_not_allowed'});
  const origin=req.headers.origin;let host='';try{host=new URL(origin||'https://'+req.headers.host).hostname;}catch(_){}if(origin&&host!==String(req.headers.host||'').split(':')[0])return response(res,403,{error:'origin_not_allowed'});
  if(!permitted(req))return response(res,429,{error:'Please try again in a minute.'});

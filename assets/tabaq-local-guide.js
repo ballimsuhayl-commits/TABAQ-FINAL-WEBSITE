@@ -940,7 +940,9 @@ const SHARED_LAYLA_ACTIVE="tabaq.one-layla.active";
 let sharedSession="",sharedRequired=false,sharedBoot=null,sharedCheckedAt=0;
 try{sharedSession=sessionStorage.getItem(SHARED_LAYLA_KEY)||"";sharedRequired=sessionStorage.getItem(SHARED_LAYLA_ACTIVE)==="1";}catch(_){}
 function setSharedRequired(){sharedRequired=true;try{sessionStorage.setItem(SHARED_LAYLA_ACTIVE,"1");}catch(_){}}
-function validShared(j){return j?.service==="layla-tabaq-cloud"&&j?.tools_contract==="tabaq-tools-v1"&&/^3\.(?:[2-9]|[1-9]\d+)\.\d+$/.test(j.engine_version||"");}
+function compatibleEngine(v){if(!/^\d+\.\d+\.\d+$/.test(v||""))return false;const [major,minor]=v.split(".").map(Number);return major>3||(major===3&&minor>=2);}
+function compatibleComedy(v){return /^\d+\.\d+\.\d+$/.test(v||"")&&Number(v.split(".")[0])>=6;}
+function validShared(j){return j?.service==="layla-tabaq-cloud"&&j?.tools_contract==="tabaq-tools-v1"&&compatibleEngine(j.engine_version);}
 async function resolveShared(){
  if(sharedRequired)return true;
  if(sharedBoot)return sharedBoot;
@@ -968,7 +970,7 @@ async function sharedAsk(question){
  if(r.status===410){sharedSession="";try{sessionStorage.removeItem(SHARED_LAYLA_KEY);}catch(_){}return {reply:"That conversation has expired. Please send your question again.",locked:true,mode:"shared"};}
  if(!r.ok)throw Error("Shared Layla HTTP "+r.status);
  const j=await r.json();
- if(j.tools_contract!=="tabaq-tools-v1"||!/^3\.(?:[2-9]|[1-9]\d+)\.\d+$/.test(j.engine_version||"")||typeof j.reply!=="string"||!j.reply.trim()||!/^[a-f0-9]{64}$/.test(j.session||""))throw Error("Unverified shared Layla response");
+ if(j.tools_contract!=="tabaq-tools-v1"||!compatibleEngine(j.engine_version)||typeof j.reply!=="string"||!j.reply.trim()||!/^[a-f0-9]{64}$/.test(j.session||""))throw Error("Unverified shared Layla response");
  sharedSession=j.session;try{sessionStorage.setItem(SHARED_LAYLA_KEY,sharedSession);}catch(_){}
  // Render only the existing typed, validated actions. No generated HTML or arbitrary URL.
  return {...j,mode:"shared"};
@@ -977,7 +979,21 @@ const WELCOME="I’m Layla. I’ve got a good one…";
 const JOKE_ROTATION_KEY="tabaq_layla_opening_jokes_v1";
 let memoryJokes=[];
 function newOpening(){let used=memoryJokes;try{const saved=JSON.parse(localStorage.getItem(JOKE_ROTATION_KEY)||"[]");if(Array.isArray(saved))used=saved;}catch(_){}const joke=openingJoke(used);memoryJokes=joke.used;try{localStorage.setItem(JOKE_ROTATION_KEY,JSON.stringify(joke.used));}catch(_){}return joke.text;}
-function welcomeConversation(){const text=newOpening();bubble(text);history.push({role:"assistant",content:text});saveVisit();}
+/* Central Layla bridge 6.0.1: transport only; future compatible revisions require no website rebuild. */
+let welcomePending=null;
+function welcomeConversation(){
+ if(welcomePending)return welcomePending;
+ if(!shell?.classList.contains("is-open"))return Promise.resolve();
+ welcomePending=(async()=>{
+ let text='';
+ try{if(await resolveShared()){
+  let previous=[];try{previous=JSON.parse(localStorage.getItem('tabaq-layla-central-openings')||'[]');if(!Array.isArray(previous))previous=[];}catch(_){}
+  if(!sharedSession){const r=await fetch(SHARED_LAYLA_ENDPOINT,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({welcome:true,previousOpenings:previous.slice(-40)}),credentials:'omit',signal:AbortSignal.timeout(6000)});const j=await r.json();if(!r.ok||j.tools_contract!=='tabaq-tools-v1'||!compatibleComedy(j.comedyRevision)||typeof j.reply!=='string'||!j.reply.trim()||!/^[a-f0-9]{64}$/.test(j.session||''))throw Error('Opening unavailable');sharedSession=j.session;try{sessionStorage.setItem(SHARED_LAYLA_KEY,sharedSession);localStorage.setItem('tabaq-layla-central-openings',JSON.stringify([...previous,j.opening_id].filter(Boolean).slice(-40)));}catch(_){}text=j.reply;}
+ }}catch(_){}
+ if(!text)text=sharedRequired?'Hey, you! Good to see you here.':newOpening();
+ bubble(text);history.push({role:'assistant',content:text});saveVisit();
+ })().finally(()=>{welcomePending=null;});return welcomePending;
+}
 const SESSION_KEY="tabaq_layla_session_v2";
 const currentProduct=productContext(location.pathname);
 let transcript=[],restoring=false,quickPanel,quietChips=false,dropReady=false,dropInvited=false;
@@ -1136,15 +1152,15 @@ function kitLink(box,id){if(!PRODUCT[id])return;const action=box._laylaRecord?.a
  if(box._laylaRecord){box._laylaRecord.kit=id;saveVisit();}}
 function compactMobile(){return matchMedia("(max-width: 700px), (pointer: coarse) and (max-height: 550px)").matches;}
 function syncLaylaViewport(){const v=window.visualViewport;if(!v||!shell)return;const inset=Math.max(0,window.innerHeight-v.height-v.offsetTop);shell.style.setProperty("--layla-vh",v.height+"px");shell.style.setProperty("--layla-keyboard",inset+"px");}
-function open(focus=true){syncLaylaViewport();shell.classList.add("is-open");avatarPlace(headSlot,"greet");launcher.setAttribute("aria-expanded","true");autoShown=true;try{sessionStorage.setItem("layla_welcomed","1");}catch(_){}if(focus&&!compactMobile())input.focus({preventScroll:true});if(!cloud)prepareLocal(false);saveVisit();}
+function open(focus=true){syncLaylaViewport();shell.classList.add("is-open");if(!transcript.length)welcomeConversation();avatarPlace(headSlot,"greet");launcher.setAttribute("aria-expanded","true");autoShown=true;try{sessionStorage.setItem("layla_welcomed","1");}catch(_){}if(focus&&!compactMobile())input.focus({preventScroll:true});if(!cloud)prepareLocal(false);saveVisit();}
 function close(){shell.classList.remove("is-open");launcher.setAttribute("aria-expanded","false");avatarPlace(welcomeSlot,"idle");saveVisit();}
 async function prepareLocal(activated){if(sharedRequired||await resolveShared()||session||preparing||!root.LanguageModel)return;preparing=true;try{const opt={expectedInputs:[{type:"text",languages:["en"]}],expectedOutputs:[{type:"text",languages:["en"]}]};const avail=await root.LanguageModel.availability(opt);if(avail==="unavailable")return;if(avail!=="available"&&!activated){enableBtn.classList.add("is-visible");downloadNote.classList.add("is-visible");return;}if(!cloud)state("Starting on-device AI","is-download");session=await root.LanguageModel.create({...opt,initialPrompts:[{role:"system",content:SYSTEM+"\n"+SALES_POLICY+"\n"+MASTER_POLICY+"\n"+LAYLA_VOICE+"\n"+CULTURAL_POLICY+"\nNo current price, stock, verified claims, or application specifications are available to the on-device model. For those, use the official website and deterministic answers."}],monitor(m){m.addEventListener("downloadprogress",e=>{downloadNote.textContent="Downloading browser AI · "+Math.round((Number(e.loaded)||0)*100)+"%";});}});enableBtn.classList.remove("is-visible");downloadNote.classList.remove("is-visible");if(!cloud)state("On-device AI","is-ai");}catch(_){session=null;}finally{preparing=false;}}
 async function ask(question){
- if(busy)return;question=question.trim().slice(0,1000);if(!question)return;
+ if(busy)return;question=question.trim().slice(0,1000);if(!question)return;if(welcomePending)await welcomePending;if(busy)return;
  busy=true;clearTimeout(typingTimer);typingTimer=0;playCue("think");send.disabled=true;input.disabled=true;const past=cleanHistory(history),sensitive=masterSensitive(question);bubble(question,"user",!sensitive);if(!sensitive)history.push({role:"user",content:question});
  saveVisit();const pending=bubble("Let me think…","bot",false);let result=null,mode="library";
  try{
- const social=socialTurn(question,past);if(social&&!sensitive){result=social;}else if(sensitive){result=masterAnswer(question,past,currentProduct);mode="library";if(result.reset&&await resolveShared()){const cleared=await resetShared();result.reply=cleared?"I've cleared this conversation from your browser and Layla's shared web session.":"I've cleared your browser conversation. I couldn't confirm deletion of the shared session; please use our privacy contact.";}}else if(/^(end tour|stop tour|stop the tour|end the tour)$/.test(cleanQuery(question))){result={reply:"Of course. Enjoy exploring at your own pace.",locked:true};}else if(tourRequest(question)&&!NO_SALE.test(cleanQuery(question))){result={reply:"I’d love to show you around. Five little stops, at your pace — shall we start with the layering system?",tour:true,locked:true};}else{
+ const shared=!sensitive&&await resolveShared();const social=shared?null:socialTurn(question,past);if(social&&!sensitive){result=social;}else if(sensitive){result=masterAnswer(question,past,currentProduct);mode="library";if(result.reset&&await resolveShared()){const cleared=await resetShared();result.reply=cleared?"I've cleared this conversation from your browser and Layla's shared web session.":"I've cleared your browser conversation. I couldn't confirm deletion of the shared session; please use our privacy contact.";}}else if(/^(end tour|stop tour|stop the tour|end the tour)$/.test(cleanQuery(question))){result={reply:"Of course. Enjoy exploring at your own pace.",locked:true};}else if(tourRequest(question)&&!NO_SALE.test(cleanQuery(question))){result={reply:"I’d love to show you around. Five little stops, at your pace — shall we start with the layering system?",tour:true,locked:true};}else{
  if(await resolveShared()){
  result=await sharedAsk(question);mode="shared";cloud=true;
  }else{
@@ -1181,7 +1197,7 @@ function build(){
  const quick=create("div","tabaq-guide-quick");quickPanel=quick;
  enableBtn=create("button","tabaq-guide-enable","Enable on-device AI");enableBtn.type="button";enableBtn.onclick=()=>prepareLocal(true);
  downloadNote=create("div","tabaq-guide-download","Optional browser AI may download a model once.");
- const form=create("form","tabaq-guide-form");input=create("input");input.type="text";input.placeholder="Ask me anything about fragrance…";input.maxLength=1000;input.setAttribute("aria-label","Message Layla");send=create("button","","Send");send.type="submit";form.append(whatsappContactIcon("layla-whatsapp-in-chat"),input,send);
+ const form=create("form","tabaq-guide-form");input=create("input");input.type="text";input.placeholder="Go on, ask me anything…";input.maxLength=1000;input.setAttribute("aria-label","Message Layla");send=create("button","","Send");send.type="submit";form.append(whatsappContactIcon("layla-whatsapp-in-chat"),input,send);
  // REV239.18 — remove visible footer; typed chat reset and dedicated privacy page remain.
  panel.append(head,messages,quick,enableBtn,downloadNote,form);
  /* REV239.13 — the character and speech bubble are the sole permanent launcher. */

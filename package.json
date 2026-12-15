@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node backend/server.js",
     "check": "node --check backend/server.js && node --check backend/catalog.js",
-    "build": "rm -rf dist && mkdir -p dist && cp *.html robots.txt sitemap.xml dist/ && cp -R assets dist/assets && cp node_modules/lottie-web/build/player/lottie_light_canvas.min.js dist/assets/layla-lottie-runtime.js && cp node_modules/gsap/dist/gsap.min.js node_modules/gsap/dist/ScrollTrigger.min.js dist/assets/"
+    "build": "node --check assets/tabaq-local-guide.js && node --test tests/layla-voice.test.cjs && rm -rf dist && mkdir -p dist && cp *.html robots.txt sitemap.xml dist/ && cp -R assets dist/assets && cp node_modules/lottie-web/build/player/lottie_light_canvas.min.js dist/assets/layla-lottie-runtime.js && cp node_modules/gsap/dist/gsap.min.js node_modules/gsap/dist/ScrollTrigger.min.js dist/assets/"
   },
   "engines": {
     "node": ">=20"

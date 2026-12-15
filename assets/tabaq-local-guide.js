@@ -1012,11 +1012,11 @@ function clearAmbient(){clearTimeout(ambientTimer);ambientTimer=0;}
 function motionAllowed(){return avatarActive&&avatarVisible&&!document.hidden&&!reducedMotion.matches;}
 function scheduleAmbient(){
  clearAmbient();
- if(!motionAllowed()||busy||["safety","privacy","think","listen"].includes(avatarCue))return;
+ if(!motionAllowed()||busy||voice?.phase()==="speaking"||voice?.phase()==="listening"||["safety","privacy","think","listen"].includes(avatarCue))return;
  // Hold the last real frame between gestures instead of flashing back to the static poster.
  ambientTimer=setTimeout(()=>{
   ambientTimer=0;
-  if(!motionAllowed()||busy||["safety","privacy","think","listen"].includes(avatarCue))return;
+  if(!motionAllowed()||busy||voice?.phase()==="speaking"||voice?.phase()==="listening"||["safety","privacy","think","listen"].includes(avatarCue))return;
   const sequence=shell.classList.contains("is-open")?AMBIENT_OPEN:AMBIENT_CLOSED;
   const cue=sequence[ambientIndex++%sequence.length];
   playCue(cue,true);
@@ -1044,7 +1044,8 @@ function loadMotion(){
   motionPlaying=false;
   if(!motionAllowed())return;
   if(avatarCue==="think"&&busy){playCue("think");return;}
-  if(avatarCue==="listen"&&typingTimer&&!busy){playCue("listen");return;}
+  if(avatarCue==="listen"&&(typingTimer||voice?.phase()==="listening")&&!busy){playCue("listen");return;}
+   if(voice?.phase()==="speaking"){playCue("idle");return;}
   if(!ambientCue&&avatarCue!=="idle"){playCue("idle",true);return;}
   scheduleAmbient();
  });
@@ -1152,12 +1153,98 @@ function kitLink(box,id){if(!PRODUCT[id])return;const action=box._laylaRecord?.a
  if(box._laylaRecord){box._laylaRecord.kit=id;saveVisit();}}
 function compactMobile(){return matchMedia("(max-width: 700px), (pointer: coarse) and (max-height: 550px)").matches;}
 function syncLaylaViewport(){const v=window.visualViewport;if(!v||!shell)return;const inset=Math.max(0,window.innerHeight-v.height-v.offsetTop);shell.style.setProperty("--layla-vh",v.height+"px");shell.style.setProperty("--layla-keyboard",inset+"px");}
+// REV239.41 — NC3a/NC4a/NC5a voice controller
+function createLaylaVoice(host,hooks){
+ const synth=host.speechSynthesis,U=host.SpeechSynthesisUtterance,R=host.SpeechRecognition||host.webkitSpeechRecognition;
+ let enabled=false,epoch=0,utterance=null,recognition=null,timer=0,phase="idle",last=null;
+ const localVoice=()=>{try{return (synth?.getVoices()||[]).filter(v=>v.localService===true&&/^en(?:-|$)/i.test(v.lang)).sort((a,b)=>rank(b)-rank(a))[0]||null;}catch(_){return null;}};
+ function rank(v){return (/^en-ZA$/i.test(v.lang)?30:/^en-GB$/i.test(v.lang)?20:10)+(v.default?2:0);}
+ function report(next,message="",cue){phase=next;hooks.state(next,message,cue);}
+ function stop(message="",forget=false){
+  epoch++;if(timer){host.clearTimeout(timer);timer=0;}
+  const r=recognition;recognition=null;if(r)try{r.abort();}catch(_){}
+  const u=utterance;utterance=null;if(u)try{synth.cancel();}catch(_){}
+  if(forget)last=null;report("idle",message);
+ }
+ function close(){enabled=false;stop("",true);}
+ function canOutput(){return !!(U&&synth&&typeof synth.speak==="function");}
+ function canInput(){return !!R;}
+ function play(text,cue,token=epoch){
+  if(!enabled||token!==epoch||!hooks.visible()||!canOutput()||recognition||!text)return false;
+  const voice=localVoice();if(!voice){report("idle","No local English voice available. Text still works.");return false;}
+  if(utterance)stop();const generation=epoch;
+  try{
+   const u=new U(String(text).slice(0,1000));utterance=u;
+   u.voice=voice;u.lang=voice.lang;u.rate=["support","safety","privacy","objection"].includes(cue)?.94:1;u.pitch=1;u.volume=1;
+   u.onstart=()=>{if(utterance===u&&epoch===generation&&hooks.visible())report("speaking","Speaking · stop any time",cue);};
+   const finish=message=>{if(utterance!==u||epoch!==generation)return;utterance=null;report("idle",message);};
+   u.onend=()=>finish("");u.onerror=()=>finish("Voice unavailable. Text still works.");
+   report("speaking","Starting voice…",cue);synth.speak(u);return true;
+  }catch(_){stop("Voice unavailable. Text still works.");return false;}
+ }
+ function toggle(){
+  if(enabled){enabled=false;stop("Spoken replies off");return false;}
+  if(!canOutput()||!localVoice()){report("idle","No local English voice available.");return false;}
+  enabled=true;report("idle","Spoken replies on for this visit");return true;
+ }
+ function begin(){stop("",true);return epoch;}
+ function reply(text,cue,token,safe){
+  if(token!==epoch||!hooks.visible()||!safe||!text)return false;
+  last={text:String(text).slice(0,1000),cue};
+  if(!enabled){report("idle","");return false;}
+  return play(last.text,cue,token);
+ }
+ function replay(){if(!last||hooks.busy()||recognition)return false;if(!enabled&&!toggle())return false;return play(last.text,last.cue);}
+ function dictate(){
+  if(!canInput()||!hooks.visible()||hooks.busy()||recognition)return false;
+  stop();const generation=epoch;
+  try{
+   const r=new R();recognition=r;r.lang="en-ZA";r.continuous=false;r.interimResults=false;r.maxAlternatives=1;
+   r.onstart=()=>{if(recognition===r&&epoch===generation)report("listening","Listening · tap Stop to cancel","listen");};
+   r.onresult=e=>{if(recognition!==r||epoch!==generation||!hooks.visible()||hooks.busy())return;let text="";for(let i=e.resultIndex||0;i<e.results.length;i++){if(e.results[i].isFinal)text+=" "+String(e.results[i][0]?.transcript||"");}text=text.trim().slice(0,1000);if(text){hooks.draft(text);stop("Review your words, then press Send.");}};
+   const done=message=>{if(recognition!==r||epoch!==generation)return;recognition=null;if(timer){host.clearTimeout(timer);timer=0;}report("idle",message);};
+   r.onend=()=>done("Dictation finished. Review your message.");r.onerror=()=>done("Microphone unavailable. You can type instead.");
+   report("listening","Starting microphone…","listen");r.start();if(recognition===r)timer=host.setTimeout(()=>{if(recognition===r)stop("Dictation timed out. You can type instead.");},15000);return true;
+  }catch(_){stop("Microphone unavailable. You can type instead.");return false;}
+ }
+ return {canOutput,canInput,isEnabled:()=>enabled,phase:()=>phase,hasLast:()=>!!last,toggle,begin,reply,replay,dictate,stop,close};
+}
+// END REV239.41 VOICE CONTROLLER
+
+let voice=null,voiceTray=null;
+function mountLaylaVoice(form){
+ if(!root.speechSynthesis&&!root.SpeechRecognition&&!root.webkitSpeechRecognition)return;
+ const trigger=create("button","layla-voice-trigger","Voice");trigger.type="button";trigger.setAttribute("aria-label","Voice options");trigger.setAttribute("aria-expanded","false");
+ const tray=create("div","layla-voice-tray");tray.hidden=true;voiceTray=tray;
+ const label=create("strong","","Talk with Layla");
+ const note=create("p","","Optional browser voice. Speech input may be processed by your browser's speech service. Review dictated text before sending. Spoken replies use a local English voice.");
+ const controls=create("div","layla-voice-controls");
+ const output=create("button","","Read replies: off"),mic=create("button","","Dictate"),stop=create("button","","Stop"),replay=create("button","","Read last reply");
+ for(const b of [output,mic,stop,replay])b.type="button";
+ const info=create("p","layla-voice-info","");info.setAttribute("role","status");
+ const visible=()=>shell.classList.contains("is-open")&&!document.hidden&&shell.getClientRects().length>0;
+ const sync=()=>{output.textContent="Read replies: "+(voice.isEnabled()?"on":"off");output.setAttribute("aria-pressed",String(voice.isEnabled()));trigger.setAttribute("data-voice-state",voice.phase());trigger.setAttribute("aria-label","Voice options · "+voice.phase());replay.disabled=!voice.hasLast()||busy;mic.disabled=busy||voice.phase()==="listening";stop.disabled=voice.phase()==="idle";};
+ voice=createLaylaVoice(root,{visible,busy:()=>busy,draft:text=>{const current=input.value.trim();input.value=(current?current+" "+text:text).slice(0,1000);},state:(phase,message,cue)=>{info.textContent=message;sync();if(!visible()||busy)return;if(phase==="listening"){clearAmbient();playCue("listen");}else if(phase==="speaking"){clearAmbient();playCue(MOTION_CUES[cue]?cue:"explain");}else if(["listen","explain"].includes(avatarCue))playCue("idle",true);}});
+ output.hidden=!voice.canOutput();replay.hidden=!voice.canOutput();mic.hidden=!voice.canInput();
+ if(!voice.canInput()&&!voice.canOutput()){voice=null;return;}
+ function setTray(open){tray.hidden=!open;trigger.setAttribute("aria-expanded",String(open));}
+ trigger.onclick=()=>{setTray(tray.hidden);sync();};
+ output.onclick=()=>{voice.toggle();sync();};mic.onclick=()=>{voice.dictate();sync();};stop.onclick=()=>{voice.stop("Stopped");sync();};replay.onclick=()=>{voice.replay();sync();};
+ controls.append(output,mic,stop,replay);tray.append(label,note,controls,info);form.append(trigger,tray);
+ form.addEventListener("submit",()=>setTray(false));
+ input.addEventListener("input",()=>{if(voice.phase()!=="idle")voice.stop();});
+ window.addEventListener("pagehide",()=>{voice.close();setTray(false);});
+ document.addEventListener("visibilitychange",()=>{if(document.hidden){voice.close();setTray(false);}});
+ if("MutationObserver" in root)new MutationObserver(()=>{if(!visible()&&(voice.phase()!=="idle"||voice.isEnabled())){voice.close();setTray(false);}}).observe(document.body,{attributes:true,attributeFilter:["class"]});
+ sync();
+}
+
 function open(focus=true){syncLaylaViewport();shell.classList.add("is-open");if(!transcript.length)welcomeConversation();avatarPlace(headSlot,"greet");launcher.setAttribute("aria-expanded","true");autoShown=true;try{sessionStorage.setItem("layla_welcomed","1");}catch(_){}if(focus&&!compactMobile())input.focus({preventScroll:true});if(!cloud)prepareLocal(false);saveVisit();}
-function close(){shell.classList.remove("is-open");launcher.setAttribute("aria-expanded","false");avatarPlace(welcomeSlot,"idle");saveVisit();}
+function close(){voice?.close();if(voiceTray){voiceTray.hidden=true;voiceTray.parentNode?.querySelector(".layla-voice-trigger")?.setAttribute("aria-expanded","false");}shell.classList.remove("is-open");launcher.setAttribute("aria-expanded","false");avatarPlace(welcomeSlot,"idle");saveVisit();}
 async function prepareLocal(activated){if(sharedRequired||await resolveShared()||session||preparing||!root.LanguageModel)return;preparing=true;try{const opt={expectedInputs:[{type:"text",languages:["en"]}],expectedOutputs:[{type:"text",languages:["en"]}]};const avail=await root.LanguageModel.availability(opt);if(avail==="unavailable")return;if(avail!=="available"&&!activated){enableBtn.classList.add("is-visible");downloadNote.classList.add("is-visible");return;}if(!cloud)state("Starting on-device AI","is-download");session=await root.LanguageModel.create({...opt,initialPrompts:[{role:"system",content:SYSTEM+"\n"+SALES_POLICY+"\n"+MASTER_POLICY+"\n"+LAYLA_VOICE+"\n"+CULTURAL_POLICY+"\nNo current price, stock, verified claims, or application specifications are available to the on-device model. For those, use the official website and deterministic answers."}],monitor(m){m.addEventListener("downloadprogress",e=>{downloadNote.textContent="Downloading browser AI · "+Math.round((Number(e.loaded)||0)*100)+"%";});}});enableBtn.classList.remove("is-visible");downloadNote.classList.remove("is-visible");if(!cloud)state("On-device AI","is-ai");}catch(_){session=null;}finally{preparing=false;}}
 async function ask(question){
  if(busy)return;question=question.trim().slice(0,1000);if(!question)return;if(welcomePending)await welcomePending;if(busy)return;
- busy=true;clearTimeout(typingTimer);typingTimer=0;playCue("think");send.disabled=true;input.disabled=true;const past=cleanHistory(history),sensitive=masterSensitive(question);bubble(question,"user",!sensitive);if(!sensitive)history.push({role:"user",content:question});
+ const voiceTurn=voice?.begin();busy=true;clearTimeout(typingTimer);typingTimer=0;playCue("think");send.disabled=true;input.disabled=true;const past=cleanHistory(history),sensitive=masterSensitive(question);bubble(question,"user",!sensitive);if(!sensitive)history.push({role:"user",content:question});
  saveVisit();const pending=bubble("Let me think…","bot",false);let result=null,mode="library";
  try{
  const shared=!sensitive&&await resolveShared();const social=shared?null:socialTurn(question,past);if(social&&!sensitive){result=social;}else if(sensitive){result=masterAnswer(question,past,currentProduct);mode="library";if(result.reset&&await resolveShared()){const cleared=await resetShared();result.reply=cleared?"I've cleared this conversation from your browser and Layla's shared web session.":"I've cleared your browser conversation. I couldn't confirm deletion of the shared session; please use our privacy contact.";}}else if(/^(end tour|stop tour|stop the tour|end the tour)$/.test(cleanQuery(question))){result={reply:"Of course. Enjoy exploring at your own pace.",locked:true};}else if(tourRequest(question)&&!NO_SALE.test(cleanQuery(question))){result={reply:"I’d love to show you around. Five little stops, at your pace — shall we start with the layering system?",tour:true,locked:true};}else{
@@ -1176,8 +1263,8 @@ async function ask(question){
  if(Array.isArray(result.alternatives))for(const id of result.alternatives.slice(0,2))if(PRODUCT[id]&&id!==result.kit)kitLink(pending,id);
  if(result.dropAccess){dropInvited=true;dropForm(pending);}else if(MASTER_LINKS[result.link])officialLink(pending,result.link);
  if(result.portrait){portraitCard(pending,result.portrait);}
- state("Here to help",mode==="library"?"":"is-ai");const localCue=motionIntent(question,result,salesProfile(question,past,currentProduct));playCue(["safety","privacy","support","decline"].includes(localCue)?localCue:(MOTION_CUES[result.motion]?result.motion:localCue));renderSalesChips();
- saveVisit();busy=false;send.disabled=false;input.disabled=false;messages.scrollTop=messages.scrollHeight;if(shell.classList.contains("is-open")&&!compactMobile())input.focus({preventScroll:true});
+ state("Here to help",mode==="library"?"":"is-ai");const localCue=motionIntent(question,result,salesProfile(question,past,currentProduct));const finalCue=["safety","privacy","support","decline"].includes(localCue)?localCue:(MOTION_CUES[result.motion]?result.motion:localCue);playCue(finalCue);renderSalesChips();
+ saveVisit();busy=false;send.disabled=false;input.disabled=false;voice?.reply(pending._laylaRecord?.text||pending.firstChild?.textContent||"",finalCue,voiceTurn,!sensitive&&!result.reset&&!["safety","privacy","support"].includes(finalCue));messages.scrollTop=messages.scrollHeight;if(shell.classList.contains("is-open")&&!compactMobile())input.focus({preventScroll:true});
 }
 /* REV239.23 — direct WhatsApp contact, no nested interactive elements. */
 function whatsappContactIcon(extraClass){
@@ -1197,7 +1284,7 @@ function build(){
  const quick=create("div","tabaq-guide-quick");quickPanel=quick;
  enableBtn=create("button","tabaq-guide-enable","Enable on-device AI");enableBtn.type="button";enableBtn.onclick=()=>prepareLocal(true);
  downloadNote=create("div","tabaq-guide-download","Optional browser AI may download a model once.");
- const form=create("form","tabaq-guide-form");input=create("input");input.type="text";input.placeholder="Go on, ask me anything…";input.maxLength=1000;input.setAttribute("aria-label","Message Layla");send=create("button","","Send");send.type="submit";form.append(whatsappContactIcon("layla-whatsapp-in-chat"),input,send);
+ const form=create("form","tabaq-guide-form");input=create("input");input.type="text";input.placeholder="Go on, ask me anything…";input.maxLength=1000;input.setAttribute("aria-label","Message Layla");send=create("button","","Send");send.type="submit";form.append(whatsappContactIcon("layla-whatsapp-in-chat"),input,send);mountLaylaVoice(form);
  // REV239.18 — remove visible footer; typed chat reset and dedicated privacy page remain.
  panel.append(head,messages,quick,enableBtn,downloadNote,form);
  /* REV239.13 — the character and speech bubble are the sole permanent launcher. */
